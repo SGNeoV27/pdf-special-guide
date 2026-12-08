@@ -21,6 +21,17 @@ export interface DocumentInfo {
   author?: string;
   producer?: string;
   can_modify?: boolean;
+  repaired?: boolean;
+  /** Set when the engine is holding the document open. */
+  doc_id?: string;
+}
+
+export interface RecentFile {
+  path: string;
+  name: string;
+  page_count: number | null;
+  opened_at: number;
+  exists: boolean;
 }
 
 /** An error the engine reported, with a message fit to show the user. */
@@ -44,6 +55,15 @@ export const engineVersion = () => request<EngineVersion>("version");
 
 export const documentInfo = (path: string, password?: string) =>
   request<DocumentInfo>("document.info", password ? { path, password } : { path });
+
+export const openDocument = (path: string, password?: string) =>
+  request<DocumentInfo>("document.open", password ? { path, password } : { path });
+
+export const closeDocument = (docId: string) => request<{ closed: boolean }>("document.close", { doc_id: docId });
+
+export const recentFiles = () => request<{ files: RecentFile[] }>("recent.list").then((r) => r.files);
+export const removeRecent = (path: string) => request("recent.remove", { path });
+export const clearRecent = () => request("recent.clear");
 
 export function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} bytes`;

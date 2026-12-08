@@ -13,6 +13,15 @@ async fn engine_request(
     engine.request(&method, params).await
 }
 
+/// PDF files named on the command line, e.g. from "Open with" in Explorer.
+#[tauri::command]
+fn startup_files() -> Vec<String> {
+    std::env::args()
+        .skip(1)
+        .filter(|a| a.to_lowercase().ends_with(".pdf") && std::path::Path::new(a).is_file())
+        .collect()
+}
+
 /// `--self-test`: start the bundled engine, ask it for its version, print the
 /// answer and exit. Used by the automated build to prove the installer works.
 fn self_test(handle: tauri::AppHandle) {
@@ -44,7 +53,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![engine_request])
+        .invoke_handler(tauri::generate_handler![engine_request, startup_files])
         .build(tauri::generate_context!())
         .expect("error while building Footes PDF Editor");
 

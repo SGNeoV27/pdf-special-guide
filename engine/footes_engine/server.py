@@ -10,11 +10,12 @@ knows it is up. Only replies and events go to stdout; logs go to stderr.
 
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 import traceback
 
-from footes_engine import __version__
+from footes_engine import __version__, recent
 from footes_engine.methods import METHODS, EngineError
 
 
@@ -47,7 +48,12 @@ def _send(obj: dict) -> None:
     sys.stdout.flush()
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="engine")
+    parser.add_argument("--data-dir", help="Folder for the engine's own files (recent list)")
+    args = parser.parse_args(argv)
+    if args.data_dir:
+        recent.set_data_dir(args.data_dir)
     # Paths and text can contain any character; never depend on the console code page.
     sys.stdin.reconfigure(encoding="utf-8")
     sys.stdout.reconfigure(encoding="utf-8")

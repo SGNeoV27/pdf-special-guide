@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::{json, Value};
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
 use tokio::sync::{oneshot, watch};
@@ -45,7 +45,13 @@ pub struct Engine {
 
 impl Engine {
     pub fn start(app: &AppHandle) -> Result<Self, Box<dyn std::error::Error>> {
-        let (rx, child) = app.shell().sidecar("engine")?.spawn()?;
+        let data_dir = app.path().app_data_dir()?;
+        std::fs::create_dir_all(&data_dir)?;
+        let (rx, child) = app
+            .shell()
+            .sidecar("engine")?
+            .args(["--data-dir".as_ref(), data_dir.as_os_str()])
+            .spawn()?;
         let pending: Pending = Arc::new(Mutex::new(HashMap::new()));
         let (status_tx, status_rx) = watch::channel(None);
         tauri::async_runtime::spawn(read_events(rx, pending.clone(), status_tx));

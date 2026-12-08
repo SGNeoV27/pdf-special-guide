@@ -14,9 +14,9 @@ CORPUS = ROOT / "poc" / "corpus" / "public"
 
 
 class Engine:
-    def __init__(self):
+    def __init__(self, data_dir):
         self.proc = subprocess.Popen(
-            [sys.executable, "-m", "footes_engine"], cwd=ROOT / "engine",
+            [sys.executable, "-m", "footes_engine", "--data-dir", str(data_dir)], cwd=ROOT / "engine",
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
         self.ready = json.loads(self.proc.stdout.readline())
         self.next_id = 0
@@ -39,8 +39,8 @@ class Engine:
 
 
 @pytest.fixture
-def engine():
-    e = Engine()
+def engine(tmp_path):
+    e = Engine(tmp_path / "data")
     yield e
     e.close()
 
@@ -87,3 +87,52 @@ def test_non_ascii_path(engine, tmp_path):
     odd.write_bytes(src)
     r = engine.call("document.info", path=str(odd))["result"]
     assert r["name"] == odd.name and r["page_count"] == 2
+
+
+def test_open_and_close(engine):
+    r = engine.call("document.open", path=str(CORPUS / "lorem-6-pages.pdf"))["result"]
+    assert r["doc_id"] and r["page_count"] == 6
+    assert engine.call("document.close", doc_id=r["doc_id"])["result"]["closed"] is True
+    assert engine.call("document.close", doc_id=r["doc_id"])["result"]["closed"] is False
+
+
+def test_open_does_not_lock_the_file(engine, tmp_path):
+    copy = tmp_path / "copy.pdf"
+    copy.write_bytes((CORPUS / "lorem-2-pages.pdf").read_bytes())
+    engine.call("document.open", path=str(copy))
+    copy.unlink()  # fails on Windows if the engine held the file open
+    assert not copy.exists()
+
+
+def test_locked_file_is_not_kept_open(engine):
+    r = engine.call("document.open", path=str(CORPUS / "protected.pdf"))["result"]
+    assert r["needs_password"] is True and "doc_id" not in r
+    r = engine.call("document.open", path=str(CORPUS / "protected.pdf"), password="open-sesame")["result"]
+    assert r["doc_id"]
+
+
+def test_recent_files(engine, tmp_path):
+    a = tmp_path / "a.pdf"
+    a.write_bytes((CORPUS / "lorem-2-pages.pdf").read_bytes())
+    b = CORPUS / "lorem-4-pages.pdf"
+    engine.call("document.open", path=str(a))
+    engine.call("document.open", path=str(b))
+    engine.call("document.open", path=str(a))  # opening again moves it to the top, once
+    files = engine.call("recent.list")["result"]["files"]
+    assert [f["name"] for f in files] == ["a.pdf", "lorem-4-pages.pdf"]
+    a.unlink()
+    files = engine.call("recent.list")["result"]["files"]
+    assert files[0]["exists"] is False and files[1]["exists"] is True
+    engine.call("recent.remove", path=str(a))
+    assert [f["name"] for f in engine.call("recent.list")["result"]["files"]] == ["lorem-4-pages.pdf"]
+    engine.call("recent.clear")
+    assert engine.call("recent.list")["result"]["files"] == []
+
+
+def test_recent_list_survives_restart(tmp_path):
+    first = Engine(tmp_path / "data")
+    first.call("document.open", path=str(CORPUS / "lorem-2-pages.pdf"))
+    first.close()
+    second = Engine(tmp_path / "data")
+    assert [f["name"] for f in second.call("recent.list")["result"]["files"]] == ["lorem-2-pages.pdf"]
+    second.close()
