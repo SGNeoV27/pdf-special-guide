@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ask, message as showMessage, open, save } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   EngineVersion,
   RecentFile,
@@ -10,9 +11,21 @@ import {
   engineVersion,
   openDocument,
   recentFiles,
-  saveDocument,
   removeRecent,
+  request,
+  saveDocument,
 } from "./engine";
+import { Menu, Menubar } from "./Menubar";
+import { AboutDialog, PropertiesDialog, ShortcutsDialog } from "./Dialogs";
+import { sendViewerCommand } from "./viewerCommands";
+
+type Theme = "system" | "light" | "dark";
+type DialogName = "about" | "shortcuts" | "properties" | null;
+
+function applyTheme(theme: Theme) {
+  const dark = theme === "dark" || (theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+}
 import { Tab, TabsState, addTab, closeTab, copyName, emptyTabs, moveTab, tabKey, updateTab } from "./tabs";
 import { DocumentPanel } from "./DocumentPanel";
 import { StartPage } from "./StartPage";
@@ -28,6 +41,22 @@ export default function App() {
   const [recent, setRecent] = useState<RecentFile[]>([]);
   const [dragging, setDragging] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [theme, setTheme] = useState<Theme>("system");
+  const [dialog, setDialog] = useState<DialogName>(null);
+
+  // Follow the chosen theme, and Windows' own setting when "system" is chosen.
+  useEffect(() => {
+    applyTheme(theme);
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const follow = () => applyTheme(theme);
+    media.addEventListener("change", follow);
+    return () => media.removeEventListener("change", follow);
+  }, [theme]);
+
+  function chooseTheme(t: Theme) {
+    setTheme(t);
+    void request("settings.set", { values: { theme: t } });
+  }
 
   useEffect(() => {
     if (!message) return;
@@ -47,6 +76,7 @@ export default function App() {
       .then((version) => {
         setEngine({ kind: "ready", version });
         refreshRecent();
+        request<{ theme: Theme }>("settings.get").then((st) => setTheme(st.theme)).catch(() => undefined);
       })
       .catch((e: Error) => setEngine({ kind: "failed", message: e.message }));
   }, [refreshRecent]);
@@ -198,10 +228,108 @@ export default function App() {
 
   const activeTab = tabs.tabs.find((t) => t.key === tabs.active);
   const ready = engine.kind === "ready";
+  const viewing = !!activeTab?.info?.doc_id;
+  const view = (label: string, cmd: Parameters<typeof sendViewerCommand>[0], shortcut?: string) => ({
+    label,
+    shortcut,
+    disabled: !viewing,
+    run: () => sendViewerCommand(cmd),
+  });
+
+  const menus: Menu[] = [
+    {
+      label: "File",
+      items: [
+        { label: "Open…", shortcut: "Ctrl+O", disabled: !ready, run: () => void pickFiles() },
+        { label: "Save As…", shortcut: "Ctrl+Shift+S", disabled: !viewing, run: () => activeTab && void saveAs(activeTab) },
+        "separator",
+        { label: "Close tab", shortcut: "Ctrl+W", disabled: !activeTab, run: () => activeTab && void close(activeTab) },
+        {
+          label: "Close all tabs",
+          disabled: tabs.tabs.length === 0,
+          run: () => tabs.tabs.forEach((t) => void close(t)),
+        },
+        ...(recent.length
+          ? (["separator", ...recent.slice(0, 6).map((f) => ({
+              label: f.name,
+              disabled: !f.exists || !ready,
+              run: () => openPaths([f.path]),
+            }))] as Menu["items"])
+          : []),
+        "separator",
+        { label: "Exit", shortcut: "Alt+F4", run: () => void getCurrentWindow().close() },
+      ],
+    },
+    {
+      label: "Edit",
+      items: [
+        view("Copy", "copy", "Ctrl+C"),
+        view("Select all text", "select-all", "Ctrl+A"),
+        "separator",
+        view("Find…", "find", "Ctrl+F"),
+      ],
+    },
+    {
+      label: "View",
+      items: [
+        view("Zoom in", "zoom-in", "Ctrl++"),
+        view("Zoom out", "zoom-out", "Ctrl+-"),
+        view("Fit width", "fit-width", "Ctrl+0"),
+        view("Fit page", "fit-page"),
+        view("Actual size", "actual-size"),
+        "separator",
+        view("Turn view left", "rotate-left"),
+        view("Turn view right", "rotate-right"),
+        "separator",
+        view("Continuous", "layout-continuous"),
+        view("Single page", "layout-single"),
+        view("Two pages", "layout-two"),
+        "separator",
+        view("Side panel", "toggle-sidebar"),
+        {
+          label: "Full screen",
+          shortcut: "F11",
+          run: async () => {
+            const win = getCurrentWindow();
+            await win.setFullscreen(!(await win.isFullscreen()));
+          },
+        },
+      ],
+    },
+    {
+      label: "Document",
+      items: [
+        view("First page", "first-page", "Home"),
+        view("Last page", "last-page", "End"),
+        "separator",
+        { label: "Properties…", disabled: !viewing, run: () => setDialog("properties") },
+      ],
+    },
+    {
+      label: "Security",
+      items: [{ label: "Security details…", disabled: !viewing, run: () => setDialog("properties") }],
+    },
+    {
+      label: "Settings",
+      items: [
+        { label: "Theme: same as Windows", checked: theme === "system", run: () => chooseTheme("system") },
+        { label: "Theme: light", checked: theme === "light", run: () => chooseTheme("light") },
+        { label: "Theme: dark", checked: theme === "dark", run: () => chooseTheme("dark") },
+      ],
+    },
+    {
+      label: "Help",
+      items: [
+        { label: "Keyboard shortcuts", run: () => setDialog("shortcuts") },
+        { label: "About Footes PDF Editor", run: () => setDialog("about") },
+      ],
+    },
+  ];
 
   return (
     <div className="app">
-      <header className="toolbar">
+      <header className="topbar">
+        <Menubar menus={menus} />
         <span className="brand">Footes PDF Editor</span>
         <button onClick={pickFiles} disabled={!ready} title="Open (Ctrl+O)">
           Open…
@@ -266,6 +394,13 @@ export default function App() {
       </main>
 
       {dragging && <div className="drop-overlay">Drop PDF files to open them</div>}
+      {dialog === "about" && (
+        <AboutDialog version={engine.kind === "ready" ? engine.version : null} onClose={() => setDialog(null)} />
+      )}
+      {dialog === "shortcuts" && <ShortcutsDialog onClose={() => setDialog(null)} />}
+      {dialog === "properties" && activeTab?.info && (
+        <PropertiesDialog info={activeTab.info} onClose={() => setDialog(null)} />
+      )}
 
       <footer className="status">
         {engine.kind === "starting" && "Starting document engine…"}

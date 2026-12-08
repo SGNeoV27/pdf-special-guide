@@ -10,6 +10,7 @@ import { PDFJS_ASSETS, pdfjsLib } from "./pdfjs-setup";
 import { MAX_SCALE, MIN_SCALE, ZOOM_PERCENTAGES, ZOOM_PRESETS, clampPage, rotate, zoomLabel } from "./zoom";
 import { Thumbnails } from "./Thumbnails";
 import { Bookmarks } from "./Bookmarks";
+import { onViewerCommand } from "./viewerCommands";
 
 type ViewMode = "continuous" | "single" | "two";
 type SidebarTab = "pages" | "bookmarks";
@@ -147,6 +148,7 @@ export function Viewer({ docId, password, active }: Props) {
     return () => container.removeEventListener("click", onClick, true);
   }, []);
 
+  const pageCount = pdf?.numPages ?? 0;
   const zoomIn = () => parts.current?.viewer.increaseScale({ steps: 1 });
   const zoomOut = () => parts.current?.viewer.decreaseScale({ steps: 1 });
   const setZoom = (value: string) => {
@@ -231,6 +233,59 @@ export function Viewer({ docId, password, active }: Props) {
     }
   }, [active]);
 
+  function selectAllText() {
+    const container = containerRef.current;
+    if (!container) return;
+    const range = document.createRange();
+    range.selectNodeContents(viewerRef.current!);
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(range);
+  }
+
+  // Commands from the menu bar, for the visible document only.
+  useEffect(() => {
+    if (!active) return;
+    return onViewerCommand((cmd) => {
+      switch (cmd) {
+        case "zoom-in": return zoomIn();
+        case "zoom-out": return zoomOut();
+        case "fit-width": return setZoom("page-width");
+        case "fit-page": return setZoom("page-fit");
+        case "actual-size": return setZoom("page-actual");
+        case "rotate-left": return turn(-90);
+        case "rotate-right": return turn(90);
+        case "layout-continuous": return changeMode("continuous");
+        case "layout-single": return changeMode("single");
+        case "layout-two": return changeMode("two");
+        case "toggle-sidebar": return setSidebar((s) => (s ? null : "pages"));
+        case "first-page": return goTo(1);
+        case "last-page": return goTo(pageCount);
+        case "find":
+          searchRef.current?.focus();
+          searchRef.current?.select();
+          return;
+        case "select-all": return selectAllText();
+        case "copy":
+          document.execCommand("copy");
+          return;
+      }
+    });
+  });
+
+  // Ctrl+A in the pages selects the document's text, not the whole window.
+  useEffect(() => {
+    const container = containerRef.current!;
+    function onKey(e: KeyboardEvent) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
+        e.preventDefault();
+        selectAllText();
+      }
+    }
+    container.addEventListener("keydown", onKey);
+    return () => container.removeEventListener("keydown", onKey);
+  }, []);
+
   function onSearchKey(e: ReactKeyboardEvent<HTMLInputElement>) {
     if (e.key === "Enter") {
       e.preventDefault();
@@ -241,7 +296,6 @@ export function Viewer({ docId, password, active }: Props) {
     }
   }
 
-  const pageCount = pdf?.numPages ?? 0;
   const zoomIsCustom = !ZOOM_PRESETS.some((p) => p.value === scale.value);
 
   return (

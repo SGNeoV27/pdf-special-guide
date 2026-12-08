@@ -11,7 +11,7 @@ import tempfile
 
 import pymupdf
 
-from footes_engine import __version__, recent
+from footes_engine import __version__, recent, settings
 
 
 class EngineError(Exception):
@@ -253,6 +253,17 @@ def _remove_quietly(path: str) -> None:
         pass
 
 
+def settings_get(params: dict) -> dict:
+    return settings.load()
+
+
+def settings_set(params: dict) -> dict:
+    try:
+        return settings.update(params.get("values") or {})
+    except ValueError as exc:
+        raise EngineError("bad_request", str(exc))
+
+
 def recent_list(params: dict) -> dict:
     return {"files": recent.list_files(int(params.get("limit", 15)))}
 
@@ -275,6 +286,8 @@ METHODS = {
     "document.close": document_close,
     "document.snapshot": document_snapshot,
     "document.save": document_save,
+    "settings.get": settings_get,
+    "settings.set": settings_set,
     "recent.list": recent_list,
     "recent.remove": recent_remove,
     "recent.clear": recent_clear,

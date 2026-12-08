@@ -231,3 +231,14 @@ def test_unchanged_copy_is_byte_for_byte(engine, tmp_path):
     out = tmp_path / "copy.pdf"
     engine.call("document.save", doc_id=r["doc_id"], path=str(out))
     assert out.read_bytes() == (CORPUS / "protected.pdf").read_bytes()
+
+
+def test_settings(engine, tmp_path):
+    assert engine.call("settings.get")["result"] == {"theme": "system", "check_for_updates": True}
+    r = engine.call("settings.set", values={"theme": "dark"})["result"]
+    assert r["theme"] == "dark"
+    assert engine.call("settings.get")["result"]["theme"] == "dark"
+    assert engine.call("settings.set", values={"theme": "purple"})["error"]["code"] == "bad_request"
+    assert engine.call("settings.set", values={"nonsense": 1})["error"]["code"] == "bad_request"
+    (tmp_path / "data" / "settings.json").write_text("{ broken")
+    assert engine.call("settings.get")["result"]["theme"] == "system"  # damaged file: defaults
