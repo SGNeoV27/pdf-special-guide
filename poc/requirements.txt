@@ -3,4 +3,8 @@ pymupdf>=1.26        # AGPL-3.0: PDF parsing, rendering, text editing
 pdf2docx>=0.5.8      # AGPL-3.0 (via PyMuPDF): PDF to Word candidate
 python-docx>=1.1     # MIT: reading/inspecting generated Word files
 pillow>=10           # MIT-CMU (HPND): image handling for the corpus generator
+scikit-image>=0.22   # BSD-3-Clause: visual similarity scoring
+rapidfuzz>=3         # MIT: fast text similarity scoring
+ocrmypdf>=16         # MPL-2.0: OCR pipeline (needs Tesseract, Apache-2.0, and Ghostscript, AGPL-3.0)
+pywin32>=306; sys_platform == "win32"   # PSF: drive Microsoft Word for the reference baseline
 pytest>=8            # MIT: tests
