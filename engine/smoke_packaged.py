@@ -18,7 +18,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 def main() -> int:
     exe = sys.argv[1]
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         proc = subprocess.Popen([exe, "--data-dir", tmp], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 text=True, encoding="utf-8")
         print(proc.stdout.readline().strip())
@@ -48,6 +48,7 @@ def main() -> int:
                 raise SystemExit("conversion timed out")
             time.sleep(0.5)
         call("shutdown")
+        proc.wait(timeout=30)  # let it close its files before the folder is removed
         print("conversion:", st["state"], st.get("error") or "", f"{st['seconds']}s")
         if st["state"] != "done" or out.stat().st_size < 1000:
             return 1
