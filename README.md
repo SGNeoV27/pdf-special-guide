@@ -28,3 +28,21 @@ Licensed under the [GNU Affero General Public License v3.0](LICENSE). See [docs/
    ```
 
 More detailed instructions for each proof of concept are in [poc/README.md](poc/README.md).
+
+## The app (in progress)
+
+```
+app/      Desktop app: Tauri 2 shell (Rust) + React/TypeScript interface
+engine/   Document engine: Python + PyMuPDF, runs beside the app, one JSON request per line
+```
+
+Build it yourself (needs Python 3.12, Node 22 and Rust):
+
+```
+pip install -r engine/requirements-dev.txt
+python engine/build_sidecar.py        # packs the engine into app/src-tauri/binaries/
+cd app && npm ci && npx tauri build   # installer in app/src-tauri/target/release/bundle/nsis/
+```
+
+Every push builds the Windows installer on GitHub and runs `footes-pdf-editor --self-test`,
+which starts the bundled engine and checks it answers. The installer is attached to the run.

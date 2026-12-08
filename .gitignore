@@ -9,3 +9,11 @@ poc/corpus/private/*
 # Generated results
 poc/output/*
 !poc/output/.gitkeep
+# App build output
+app/node_modules/
+app/dist/
+app/src-tauri/target/
+app/src-tauri/gen/
+app/src-tauri/binaries/*
+!app/src-tauri/binaries/README.md
+engine/build/

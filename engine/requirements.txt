@@ -1,0 +1,2 @@
+# Runtime dependencies of the document engine (all AGPL-3.0 compatible).
+pymupdf>=1.26
