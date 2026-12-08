@@ -111,7 +111,7 @@ export interface LineInfo {
   bbox: number[];
   pdf_rect: number[];
   size: number;
-  font: string;
+  font?: string;
   bold: boolean;
   color: string;
 }
@@ -121,6 +121,15 @@ export interface EditResult extends EditState {
   warnings?: string[];
   fonts?: string[];
 }
+
+export interface ParagraphInfo extends LineInfo {
+  lines: number;
+}
+
+export const paragraphAt = (docId: string, page: number, x: number, y: number) =>
+  request<ParagraphInfo>("edit.paragraph_at", { doc_id: docId, page, x, y });
+export const replaceParagraph = (docId: string, page: number, bbox: number[], oldText: string, newText: string) =>
+  request<EditResult>("edit.replace_paragraph", { doc_id: docId, page, bbox, old: oldText, new: newText });
 
 export const lineAt = (docId: string, page: number, x: number, y: number) =>
   request<LineInfo>("edit.line_at", { doc_id: docId, page, x, y });

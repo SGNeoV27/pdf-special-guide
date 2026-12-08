@@ -382,6 +382,64 @@ def edit_line_at(params: dict) -> dict:
     }
 
 
+def edit_paragraph_at(params: dict) -> dict:
+    """The paragraph under a clicked point (PDF units, origin bottom-left), for the paragraph editor."""
+    doc_id = params.get("doc_id")
+    doc = get_document(doc_id)
+    page = _page(doc, params)
+    reason = editing.check_can_edit(doc)
+    if reason:
+        raise EngineError("cannot_edit", reason)
+    if not editing.has_text_layer(page):
+        raise EngineError("no_text", "This page is a picture (for example a scan), so it has no text to edit.")
+    m = page.transformation_matrix
+    point = pymupdf.Point(float(params.get("x", 0)), float(params.get("y", 0))) * m
+    para = editing.paragraph_at(page, point)
+    if para is None:
+        return {"found": False}
+    box = pymupdf.Rect(para["bbox"])
+    pdf_box = (box * ~m).normalize()
+    first = para["lines"][0]
+    span = first["spans"][0]
+    return {
+        "found": True,
+        "text": para["text"],
+        "bbox": list(box),
+        "pdf_rect": [pdf_box.x0, pdf_box.y0, pdf_box.x1, pdf_box.y1],
+        "lines": len(para["lines"]),
+        "size": first["size"],
+        "bold": bool(first["bold"]),
+        "color": "#%06x" % span["color"],
+    }
+
+
+def edit_replace_paragraph(params: dict) -> dict:
+    doc_id = params.get("doc_id")
+    doc = get_document(doc_id)
+    page = _page(doc, params)
+    old, new = params.get("old"), params.get("new")
+    if not isinstance(old, str) or not isinstance(new, str):
+        raise EngineError("bad_request", "Old and new text are needed.")
+    before = doc.tobytes()
+    result = editing.replace_paragraph(doc, page.number, params.get("bbox"), old, new)
+    return _finish_edit(doc_id, before, result)
+
+
+def _finish_edit(doc_id: str, before: bytes, result) -> dict:
+    if result.method == "none":
+        return {"status": "unchanged", **_edit_state(doc_id)}
+    if not result.applied:
+        _reopen(doc_id, before)  # leave no half-made change behind
+        return {"status": result.status, "warnings": result.warnings, **_edit_state(doc_id)}
+    history = _undo.setdefault(doc_id, [])
+    history.append(before)
+    del history[:-UNDO_LIMIT]
+    _redo[doc_id] = []
+    _version[doc_id] = _version.get(doc_id, 0) + 1
+    return {"status": result.status, "warnings": result.warnings, "fonts": result.fonts_used,
+            **_edit_state(doc_id)}
+
+
 def edit_replace_line(params: dict) -> dict:
     doc_id = params.get("doc_id")
     doc = get_document(doc_id)
@@ -597,6 +655,8 @@ METHODS = {
     "job.cancel": job_cancel,
     "edit.line_at": edit_line_at,
     "edit.replace_line": edit_replace_line,
+    "edit.paragraph_at": edit_paragraph_at,
+    "edit.replace_paragraph": edit_replace_paragraph,
     "edit.undo": edit_undo,
     "edit.redo": edit_redo,
     "edit.state": edit_state,

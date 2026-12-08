@@ -1,11 +1,13 @@
 import { MutableRefObject, RefObject, useEffect, useRef, useState } from "react";
 import type { EventBus, PDFLinkService, PDFViewer } from "pdfjs-dist/web/pdf_viewer.mjs";
-import { EditState, LineInfo, lineAt, replaceLine } from "./engine";
+import { EditState, ParagraphInfo, paragraphAt, replaceParagraph } from "./engine";
 
-/** A line the user clicked, and where to draw the edit box over it (in the scroll area's pixels). */
+/** A paragraph the user clicked, and where to draw the edit box over it (in the scroll area's pixels). */
 export interface LineTarget {
   page: number;
-  info: LineInfo;
+  info: ParagraphInfo;
+  /** CSS pixels per PDF point at the current zoom. */
+  ratio: number;
   left: number;
   top: number;
   width: number;
@@ -16,7 +18,7 @@ export interface LineTarget {
 
 type Parts = MutableRefObject<{ viewer: PDFViewer; link: PDFLinkService; bus: EventBus } | null>;
 
-/** In edit mode, a click on the page asks the engine which line is there. */
+/** In edit mode, a click on the page asks the engine which paragraph is there. */
 export function useEditClicks({
   enabled,
   docId,
@@ -55,7 +57,7 @@ export function useEditClicks({
       const r = wrap.getBoundingClientRect();
       const [x, y] = view.viewport.convertToPdfPoint(e.clientX - r.left, e.clientY - r.top);
       try {
-        const info = await lineAt(docId, index, x, y);
+        const info = await paragraphAt(docId, index, x, y);
         if (!info.found) {
           handlers.current.onNote("There is no text there. Click on a line of text.");
           return;
@@ -69,6 +71,7 @@ export function useEditClicks({
         handlers.current.onTarget({
           page: index,
           info,
+          ratio: Math.abs(d - b) / Math.max(1, Math.abs(py1 - py0)),
           left: offX + Math.min(a, c),
           top: offY + Math.min(b, d),
           width: Math.abs(c - a),
@@ -84,7 +87,8 @@ export function useEditClicks({
   }, [enabled, docId, containerRef, parts]);
 }
 
-/** The box the user types in, drawn over the line being changed. */
+/** The box the user types in, drawn over the paragraph being changed.
+ *  Enter starts a new paragraph; Ctrl+Enter (or Apply) puts the change on the page; Esc cancels. */
 export function LineEditor({
   docId,
   target,
@@ -97,23 +101,31 @@ export function LineEditor({
   const [text, setText] = useState(target.info.text);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const boxRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
-    inputRef.current?.focus();
+    boxRef.current?.focus();
   }, []);
+
+  // Grow with the text.
+  useEffect(() => {
+    const box = boxRef.current;
+    if (!box) return;
+    box.style.height = "auto";
+    box.style.height = `${box.scrollHeight + 2}px`;
+  }, [text]);
 
   async function apply() {
     if (text === target.info.text) return onDone(null, null);
     setBusy(true);
     setProblem(null);
     try {
-      const r = await replaceLine(docId, target.page, target.info.bbox, target.info.text, text);
+      const r = await replaceParagraph(docId, target.page, target.info.bbox, target.info.text, text);
       if (r.status === "ok" || r.status === "reflowed") {
         const notes = [...(r.warnings ?? [])];
         const swapped = (r.fonts ?? []).filter((f) => /metric|fallback/.test(f));
         if (swapped.length) notes.push(`Font used: ${swapped.join(", ")}.`);
-        onDone(r, notes.length ? notes.join(" ") : r.status === "reflowed" ? "Changed. The paragraph was re-wrapped." : "Changed.");
+        onDone(r, notes.length ? notes.join(" ") : r.status === "reflowed" ? "Changed. The text was re-wrapped." : "Changed.");
       } else if (r.status === "unchanged") {
         onDone(null, null);
       } else {
@@ -126,39 +138,42 @@ export function LineEditor({
     }
   }
 
-  const height = Math.max(target.height, 16);
-  const style = {
-    left: target.left - 3,
-    top: target.top - 3,
-    minWidth: target.width + 6,
-    maxWidth: target.maxRight - target.left,
-    width: `calc(${Math.max(text.length, target.info.text.length) + 2}ch)`,
-    height: height + 6,
-    fontSize: height * 0.78,
-    color: target.info.color,
-    fontWeight: target.info.bold ? 700 : 400,
-  };
-
+  const fontSize = Math.max(10, target.info.size * target.ratio);
   return (
-    <div className="line-editor" style={{ left: style.left, top: style.top }}>
-      <input
-        ref={inputRef}
-        aria-label="Edit line"
+    <div className="line-editor" style={{ left: target.left - 4, top: target.top - 4 }}>
+      <textarea
+        ref={boxRef}
+        aria-label="Edit paragraph"
         value={text}
         disabled={busy}
-        style={{ ...style, left: undefined, top: undefined }}
+        spellCheck
+        style={{
+          width: Math.min(Math.max(target.width + 8, 260), target.maxRight - target.left + 4),
+          minHeight: target.height + 8,
+          fontSize,
+          lineHeight: target.info.lines > 1 ? `${target.height / target.info.lines}px` : 1.25,
+          color: target.info.color,
+          fontWeight: target.info.bold ? 700 : 400,
+        }}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
           e.stopPropagation();
-          if (e.key === "Enter") void apply();
-          else if (e.key === "Escape") onDone(null, null);
+          if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+            e.preventDefault();
+            void apply();
+          } else if (e.key === "Escape") onDone(null, null);
         }}
       />
-      {problem && (
-        <p className="line-editor-problem">
-          {problem} <span className="muted">(Esc to cancel)</span>
-        </p>
-      )}
+      <div className="line-editor-bar">
+        <span className="muted">Enter: new paragraph · Ctrl+Enter: apply · Esc: cancel</span>
+        <button onClick={() => onDone(null, null)} disabled={busy}>
+          Cancel
+        </button>
+        <button className="primary" onClick={() => void apply()} disabled={busy}>
+          {busy ? "Applying…" : "Apply"}
+        </button>
+      </div>
+      {problem && <p className="line-editor-problem">{problem}</p>}
     </div>
   );
 }

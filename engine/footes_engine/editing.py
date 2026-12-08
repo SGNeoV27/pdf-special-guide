@@ -522,10 +522,10 @@ def replace_text(doc: pymupdf.Document, page_no: int, old: str, new: str, occurr
     return _replace_found(page, block, li, offset, old, new, push_content)
 
 
-def line_at(page: pymupdf.Page, point: pymupdf.Point) -> dict | None:
+def line_at(page: pymupdf.Page, point: pymupdf.Point, lines: list[dict] | None = None) -> dict | None:
     """The text line under a point (or nearest to it, within a few points)."""
     best, best_d = None, 6.0
-    for line in _all_lines(page):
+    for line in lines if lines is not None else _all_lines(page):
         r = pymupdf.Rect(line["bbox"])
         if r.contains(point):
             return line
@@ -565,6 +565,109 @@ def replace_in_line(doc: pymupdf.Document, page_no: int, line_bbox, old_line: st
         return EditResult("ok", "none")
     para = _paragraph(lines, line)
     return _replace_found(page, para, para["lines"].index(line), p, old_mid, new_mid, push_content)
+
+
+def paragraph_at(page: pymupdf.Page, point: pymupdf.Point) -> dict | None:
+    """The paragraph under a point: its lines, box and text (lines joined by single spaces)."""
+    lines = _all_lines(page)
+    line = line_at(page, point, lines)
+    if line is None:
+        return None
+    para = _paragraph(lines, line)
+    para["text"] = " ".join(_line_text(l).strip() for l in para["lines"])
+    return para
+
+
+def _para_gap(page: pymupdf.Page, para: dict, pitch: float) -> float:
+    """Extra space between paragraphs in this document: from this paragraph to the next one below
+    in the same style, else half a line."""
+    lines = _all_lines(page)
+    last = para["lines"][-1]
+    below = [l for l in lines if l["base"] > last["base"] + 0.5 and abs(l["size"] - last["size"]) < 0.3
+             and abs(l["bbox"][0] - para["bbox"][0]) < 20]
+    if below:
+        gap = min(l["base"] for l in below) - last["base"] - pitch
+        if 0 < gap < 3 * pitch:
+            return gap
+    return pitch * 0.5
+
+
+def replace_paragraph(doc: pymupdf.Document, page_no: int, para_bbox, old_text: str, new_text: str,
+                      push_content: bool = True) -> EditResult:
+    """Change a whole paragraph's text. A line break in `new_text` starts a new paragraph.
+
+    Lines before the first change keep their original glyphs; untouched words keep their styles."""
+    reason = check_can_edit(doc)
+    if reason:
+        return EditResult("permission_denied", warnings=[reason])
+    page = doc[page_no]
+    box = pymupdf.Rect(para_bbox)
+    lines = _all_lines(page)
+    para = None
+    for l in lines:
+        if pymupdf.Rect(l["bbox"]).intersects(box):
+            cand = _paragraph(lines, l)
+            if " ".join(_line_text(x).strip() for x in cand["lines"]) == old_text:
+                para = cand
+                break
+    if para is None:
+        return EditResult("not_found", warnings=["That paragraph has changed since it was selected. Click it again."])
+    new_text = "\n".join(part.strip() for part in new_text.replace("\r", "").split("\n"))
+    if not new_text.strip():
+        return EditResult("not_found", warnings=["To remove a whole paragraph, delete its text line by line."])
+    p = 0
+    while p < min(len(old_text), len(new_text)) and old_text[p] == new_text[p]:
+        p += 1
+    q = 0
+    while q < min(len(old_text), len(new_text)) - p and old_text[-1 - q] == new_text[-1 - q]:
+        q += 1
+    old_mid, new_mid = old_text[p:len(old_text) - q], new_text[p:len(new_text) - q]
+    if old_mid == new_mid:
+        return EditResult("ok", "none")
+
+    # Where each line starts in the joined text.
+    starts, pos = [], 0
+    texts = [_line_text(l).strip() for l in para["lines"]]
+    for t in texts:
+        starts.append(pos)
+        pos += len(t) + 1
+    first = max(i for i, st in enumerate(starts) if st <= p)
+    last_end = len(old_text) - q
+    within_one_line = "\n" not in new_mid and last_end <= starts[first] + len(texts[first])
+    if within_one_line:
+        line = para["lines"][first]
+        raw = _line_text(line)
+        lead = len(raw) - len(raw.lstrip())
+        return _replace_found(page, para, first, lead + p - starts[first], old_mid, new_mid, push_content)
+
+    # Runs from the first changed line to the end, with the lines joined by spaces.
+    spans = []
+    for i in range(first, len(para["lines"])):
+        line_spans = [dict(sp) for sp in para["lines"][i]["spans"]]
+        line_spans[0]["text"] = line_spans[0]["text"].lstrip()
+        line_spans[-1]["text"] = line_spans[-1]["text"].rstrip()
+        if spans:
+            spans.append({**spans[-1], "text": " "})
+        spans.extend(sp for sp in line_spans if sp["text"])
+    runs = _apply_replacement({"spans": spans}, p - starts[first], old_mid, new_mid)
+    # Split into paragraphs at line breaks.
+    paragraphs: list[list[Run]] = [[]]
+    for run in runs:
+        pieces = run.text.split("\n")
+        for k, piece in enumerate(pieces):
+            if k:
+                paragraphs.append([])
+            if piece:
+                paragraphs[-1].append(Run(piece, run.span))
+    paragraphs = [pr for pr in paragraphs if any(r.text.strip() for r in pr)]
+    cache = FontCache(page)
+    line = para["lines"][first]
+    align = _alignment(page, para, line)
+    baselines = [l["spans"][0]["origin"][1] for l in para["lines"]]
+    pitch = statistics.median([b - a for a, b in zip(baselines, baselines[1:])]) if len(baselines) > 1 else \
+        para["lines"][0]["size"] * 1.2
+    return _reflow_paragraph(page, cache, para, first, [], align, push_content,
+                             paragraphs=paragraphs, para_gap=_para_gap(page, para, pitch))
 
 
 def _replace_found(page, block, li, offset, old, new, push_content) -> EditResult:
@@ -637,27 +740,43 @@ def _free_right_edge(page: pymupdf.Page, block: dict) -> float:
     return edge
 
 
+def _words(runs: list[Run]) -> list[list[Run]]:
+    """Split styled runs into words (each word a list of runs, so a word can mix styles)."""
+    words: list[list[Run]] = []
+    current: list[Run] = []
+    for run in runs:
+        parts = run.text.split(" ")
+        for j, part in enumerate(parts):
+            if j > 0 and current:
+                words.append(current)
+                current = []
+            if part:
+                current.append(Run(part, run.span))
+    if current:
+        words.append(current)
+    return words
+
+
 def _reflow_paragraph(page: pymupdf.Page, cache: FontCache, block: dict, edited_line: int,
-                      edited_runs: list[Run], align: str, push_content: bool = True) -> EditResult:
+                      edited_runs: list[Run], align: str, push_content: bool = True,
+                      paragraphs: list[list[Run]] | None = None, para_gap: float | None = None) -> EditResult:
+    """Re-wrap a paragraph from `edited_line` down. With `paragraphs`, the text from that line on is
+    replaced by these runs, one list per paragraph (the user added or removed paragraph breaks)."""
     lines = block["lines"]
     # Lines above the edit keep their original glyphs untouched; re-wrapping starts at the edited line.
     keep = edited_line
-    words: list[list[Run]] = []
-    for i, line in enumerate(lines):
-        if i < keep:
-            continue
-        runs = edited_runs if i == edited_line else [Run(s["text"], s) for s in line["spans"]]
-        current: list[Run] = []
-        for run in runs:
-            parts = run.text.split(" ")
-            for j, part in enumerate(parts):
-                if j > 0 and current:
-                    words.append(current)
-                    current = []
-                if part:
-                    current.append(Run(part, run.span))
-        if current:
-            words.append(current)
+    if paragraphs is None:
+        runs_from_keep: list[Run] = []
+        for i, line in enumerate(lines):
+            if i < keep:
+                continue
+            if runs_from_keep:
+                runs_from_keep.append(Run(" ", line["spans"][0]))
+            runs_from_keep.extend(edited_runs if i == edited_line else [Run(s["text"], s) for s in line["spans"]])
+        paragraphs = [runs_from_keep]
+    para_words = [_words(p) for p in paragraphs]
+    para_words = [w for w in para_words if w] or [[]]
+    words = [w for p in para_words for w in p]
 
     baselines = [l["spans"][0]["origin"][1] for l in lines]
     pitch = statistics.median([b - a for a, b in zip(baselines, baselines[1:])]) if len(lines) > 1 else \
@@ -682,29 +801,49 @@ def _reflow_paragraph(page: pymupdf.Page, cache: FontCache, block: dict, edited_
     def width(word: list[Run]) -> float:
         return _runs_width(cache, word)
 
+    # Lay out each paragraph: (words on the line, is it a paragraph's first line, is it its last line, extra gap above)
+    if para_gap is None:
+        para_gap = pitch * 0.5
     wrapped: list[list[list[Run]]] = []
-    current, used = [], 0.0
-    for word in words:
-        left = first_x if not wrapped and keep == 0 else other_x
-        w = width(word)
-        space = cache.width(cache.choose(word[0].span, " "), " ", word[0].size) if current else 0.0
-        if current and left + used + space + w > right + 0.5:
-            wrapped.append(current)
-            current, used = [word], w
-        else:
-            current.append(word)
-            used += space + w
-    if current:
+    starts: list[bool] = []
+    ends: list[bool] = []
+    gaps_above: list[float] = []
+    for pi, pwords in enumerate(para_words):
+        current, used = [], 0.0
+        first_in_para = True
+        for word in pwords:
+            left = first_x if first_in_para and (keep == 0 or pi > 0) else other_x
+            w = width(word)
+            space = cache.width(cache.choose(word[0].span, " "), " ", word[0].size) if current else 0.0
+            if current and left + used + space + w > right + 0.5:
+                wrapped.append(current)
+                starts.append(first_in_para)
+                ends.append(False)
+                gaps_above.append(para_gap if first_in_para and pi > 0 else 0.0)
+                first_in_para = False
+                current, used = [word], w
+            else:
+                current.append(word)
+                used += space + w
         wrapped.append(current)
+        starts.append(first_in_para)
+        ends.append(True)
+        gaps_above.append(para_gap if first_in_para and pi > 0 else 0.0)
 
     first_base = baselines[keep]
-    last_base = first_base + pitch * (len(wrapped) - 1)
+    line_y: list[float] = []
+    y = first_base
+    for i in range(len(wrapped)):
+        if i:
+            y += pitch + gaps_above[i]
+        line_y.append(y)
+    last_base = line_y[-1]
     descent = lines[-1]["bbox"][3] - baselines[-1]
     limit = _space_below(page, block)
     region = pymupdf.Rect(min(first_x, other_x), lines[keep]["bbox"][1], right,
                           max(block["bbox"][3], last_base + descent))
     warnings = []
-    dy = pitch * (keep + len(wrapped) - len(lines))
+    dy = (last_base - first_base) - (baselines[-1] - baselines[keep])
     removed = False
     grows_into_content = dy > 0 and last_base + descent > limit - 0.5
     if grows_into_content or (dy < 0 and push_content):
@@ -735,8 +874,8 @@ def _reflow_paragraph(page: pymupdf.Page, cache: FontCache, block: dict, edited_
         _remove_glyphs(page, [pymupdf.Rect(l["bbox"]) for l in lines[keep:]])
     all_runs: list[Run] = []
     for i, line_words in enumerate(wrapped):
-        y = first_base + pitch * i
-        x = first_x if i == 0 and keep == 0 else other_x
+        y = line_y[i]
+        x = first_x if starts[i] and (keep == 0 or i > 0) else other_x
         line_runs: list[Run] = []
         for k, word in enumerate(line_words):
             if k:
@@ -745,7 +884,7 @@ def _reflow_paragraph(page: pymupdf.Page, cache: FontCache, block: dict, edited_
         natural = _runs_width(cache, line_runs)
         gaps = len(line_words) - 1
         extra = 0.0
-        if align == "justify" and i < len(wrapped) - 1 and gaps:
+        if align == "justify" and not ends[i] and gaps:
             extra = (right - x - natural) / gaps
         elif align == "right":
             x = right - natural

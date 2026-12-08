@@ -444,7 +444,7 @@ export function Viewer({ docId, password, active, revision, editBlocked, onEdite
             setEditNote(null);
           }}
           disabled={!!editBlocked}
-          title={editBlocked ?? "Edit text: click a line to change it"}
+          title={editBlocked ?? "Edit text: click a paragraph to change it"}
         >
           ✎ Edit text
         </button>
@@ -608,7 +608,7 @@ export function Viewer({ docId, password, active, revision, editBlocked, onEdite
           {error && <p className="notice error-notice viewer-error">This file could not be shown: {error}</p>}
           {editMode && (
             <p className="edit-hint">
-              {editNote ?? "Click a line of text to change it. Enter saves the change to the page, Esc cancels."}
+              {editNote ?? "Click a paragraph to change it. Ctrl+Enter puts the change on the page, Esc cancels."}
             </p>
           )}
           <div className={`viewer-scroll ${editMode ? "editing" : ""}`} ref={containerRef} tabIndex={0}>
