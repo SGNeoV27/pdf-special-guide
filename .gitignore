@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+# Test documents that must never be published
+poc/corpus/private/*
+!poc/corpus/private/README.md
+# Generated results
+poc/output/*
+!poc/output/.gitkeep

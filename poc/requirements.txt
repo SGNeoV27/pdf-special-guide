@@ -1,0 +1,5 @@
+# Phase 1 proof-of-concept dependencies (all AGPL-compatible; see docs/decisions/0001-licence.md)
+pymupdf>=1.26        # AGPL-3.0: PDF parsing, rendering, text editing
+pdf2docx>=0.5.8      # AGPL-3.0 (via PyMuPDF): PDF to Word candidate
+python-docx>=1.1     # MIT: reading/inspecting generated Word files
+pytest>=8            # MIT: tests
