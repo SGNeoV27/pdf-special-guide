@@ -54,15 +54,19 @@ class Job:
                 self.message = msg.get("message", self.message)
             if msg.get("done"):
                 self.result = {k: v for k, v in msg.items() if k != "done"}
-                self.progress, self.message, self.state = 1.0, "Finished", "done"
+                self.message = "Finishing"
             if msg.get("error"):
                 self.error = msg["error"]
         self.proc.wait()
-        if self.state == "running":
-            self.state = "failed"
-            self.error = self.error or f"The job stopped unexpectedly (code {self.proc.returncode})."
+        # Tidy up before reporting the job as over, so nothing is left behind once it says so.
         if self._cleanup:
             self._cleanup()
+        if self.state == "running":
+            if self.result and not self.error:
+                self.progress, self.message, self.state = 1.0, "Finished", "done"
+            else:
+                self.state = "failed"
+                self.error = self.error or f"The job stopped unexpectedly (code {self.proc.returncode})."
 
     def cancel(self):
         if self.state == "running":
