@@ -115,10 +115,13 @@ def ocr_rebuild_pdf2docx_convert(pdf: Path, out: Path) -> None:
 
 
 def word_reflow_convert(pdf: Path, out: Path) -> None:
-    """Microsoft Word's own PDF Reflow (Windows with Word installed only).
+    r"""Microsoft Word's own PDF Reflow (Windows with Word installed only).
 
     Reference baseline, not a candidate: Word can't be shipped in a free app, but it shows
-    what users will compare us against.
+    what users will compare us against. Off by default (--with-word): Word shows a "Word will now
+    convert your PDF" notice that automation can't dismiss, so a hidden Word can hang. To use it,
+    tick "Don't show this message again" once in Word, or set the per-user registry value
+    HKCU\Software\Microsoft\Office\16.0\Word\Options DisableConvertPdfWarning = 1 (DWORD).
     """
     import sys
 

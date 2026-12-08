@@ -19,7 +19,7 @@ Two experiments decide the rest of the architecture:
    .\.venv\Scripts\Activate.ps1
    pip install -r poc\requirements.txt
    pytest
-   python -m poc.convert.run_benchmark
+   python -m poc.convert.run_benchmark            # add --with-word to compare with Word (see converters.py)
    ```
 
 Results appear in `poc\output\convert\`: a `.docx` and a side-by-side `.png` for every file and converter, plus `summary.md` and `results.csv`. Tests that need a missing tool are skipped, not failed.

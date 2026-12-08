@@ -63,9 +63,16 @@ def side_by_side(source: Path, rendered: Path, out_png: Path) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--only", nargs="*", help="corpus file names to include")
-    parser.add_argument("--converters", nargs="*", choices=list(CONVERTERS), default=list(CONVERTERS))
+    parser.add_argument("--converters", nargs="*", choices=list(CONVERTERS),
+                        default=[c for c in CONVERTERS if c != "word-reference"])
+    parser.add_argument("--with-word", action="store_true",
+                        help="also run Microsoft Word's own PDF conversion as a reference (see converters.py)")
+    parser.add_argument("--timeout", type=int, default=TIMEOUT_SECONDS, help="seconds per conversion")
     args = parser.parse_args()
+    if args.with_word and "word-reference" not in args.converters:
+        args.converters.append("word-reference")
 
+    timeout = args.timeout
     rows = list(csv.DictReader((CORPUS / "manifest.csv").open(encoding="utf-8")))
     if args.only:
         rows = [r for r in rows if r["file"] in args.only]
@@ -88,7 +95,7 @@ def main() -> int:
                     # without stopping the run (the app will need the same isolation).
                     proc = subprocess.run(
                         [sys.executable, "-m", "poc.convert.converters", name, str(readable), str(docx_out)],
-                        cwd=ROOT.parent, capture_output=True, text=True, timeout=TIMEOUT_SECONDS,
+                        cwd=ROOT.parent, capture_output=True, text=True, timeout=timeout,
                     )
                     if proc.returncode != 0:
                         raise RuntimeError((proc.stderr.strip().splitlines() or ["failed"])[-1])
