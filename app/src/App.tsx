@@ -19,7 +19,7 @@ import { Menu, Menubar } from "./Menubar";
 import { AboutDialog, PropertiesDialog, ShortcutsDialog } from "./Dialogs";
 import { sendViewerCommand } from "./viewerCommands";
 import { ConvertDialog } from "./ConvertDialog";
-import { ConvertMethod, convertOptions } from "./engine";
+import { ConvertMethod, EditState, convertOptions, redoEdit, undoEdit } from "./engine";
 
 type Theme = "system" | "light" | "dark";
 type DialogName = "about" | "shortcuts" | "properties" | "convert" | null;
@@ -167,7 +167,12 @@ export default function App() {
         }
         saved = await saveDocument(docId, target, true);
       }
-      setTabs((s) => moveTab(s, tab.key, saved.path));
+      setTabs((s) => {
+        const moved = moveTab(s, tab.key, saved.path);
+        const key = tabKey(saved.path);
+        const t = moved.tabs.find((x) => x.key === key);
+        return t?.edit ? updateTab(moved, key, { edit: { ...t.edit, unsaved: false } }) : moved;
+      });
       setMessage(`Saved as ${saved.name}`);
       refreshRecent();
     } catch (e) {
@@ -176,10 +181,86 @@ export default function App() {
     }
   }
 
+  /** After a change: remember the edit state and show the new version. */
+  function edited(tab: Tab, state: EditState) {
+    setTabs((s) =>
+      updateTab(s, tab.key, {
+        edit: { can_undo: state.can_undo, can_redo: state.can_redo, unsaved: state.unsaved },
+        revision: (s.tabs.find((t) => t.key === tab.key)?.revision ?? 0) + 1,
+        info: tab.info ? { ...tab.info, page_count: state.page_count } : tab.info,
+      }),
+    );
+  }
+
+  async function undo(tab: Tab, again = false) {
+    const docId = tab.info?.doc_id;
+    if (!docId) return;
+    edited(tab, await (again ? redoEdit(docId) : undoEdit(docId)));
+  }
+
+  // Tabs whose original file the user has agreed to replace on Save.
+  const replaceAgreed = useRef(new Set<string>());
+
+  /** Save changes back to the file they came from, after asking once. */
+  async function saveTab(tab: Tab) {
+    const docId = tab.info?.doc_id;
+    if (!docId || !tab.edit?.unsaved) return;
+    if (!replaceAgreed.current.has(tab.key)) {
+      const ok = await ask(
+        `Save your changes into ${tab.name}? This replaces the original file. ` +
+          "Choose Cancel and use Save As to keep the original as it was.",
+        { title: "Save changes", kind: "warning", okLabel: "Save", cancelLabel: "Cancel" },
+      );
+      if (!ok) return;
+      replaceAgreed.current.add(tab.key);
+    }
+    try {
+      const saved = await saveDocument(docId, tab.path, true);
+      setTabs((s) => updateTab(s, tab.key, { edit: { ...(tab.edit ?? { can_undo: false, can_redo: false }), unsaved: false } }));
+      setMessage(`Saved ${saved.name}`);
+      refreshRecent();
+    } catch (e) {
+      await showMessage((e as Error).message, { title: "Not saved", kind: "error" });
+    }
+  }
+
   async function close(tab: Tab) {
+    if (tab.edit?.unsaved) {
+      const discard = await ask(`${tab.name} has changes that are not saved. Close it and lose them?`, {
+        title: "Unsaved changes",
+        kind: "warning",
+        okLabel: "Close without saving",
+        cancelLabel: "Keep it open",
+      });
+      if (!discard) return;
+    }
     setTabs((s) => closeTab(s, tab.key));
     if (tab.info?.doc_id) await closeDocument(tab.info.doc_id).catch(() => undefined);
   }
+
+  // Closing the window with unsaved changes asks first.
+  useEffect(() => {
+    let stop: (() => void) | undefined;
+    let cancelled = false;
+    getCurrentWindow()
+      .onCloseRequested(async (event) => {
+        const unsaved = tabsRef.current.tabs.filter((t) => t.edit?.unsaved);
+        if (!unsaved.length) return;
+        const names = unsaved.map((t) => t.name).join(", ");
+        const quit = await ask(`These files have changes that are not saved: ${names}. Close anyway and lose them?`, {
+          title: "Unsaved changes",
+          kind: "warning",
+          okLabel: "Close without saving",
+          cancelLabel: "Keep working",
+        });
+        if (!quit) event.preventDefault();
+      })
+      .then((unlisten) => (cancelled ? unlisten() : (stop = unlisten)));
+    return () => {
+      cancelled = true;
+      stop?.();
+    };
+  }, []);
 
   // Drag files from Explorer onto the window.
   useEffect(() => {
@@ -208,7 +289,15 @@ export default function App() {
       if (!e.ctrlKey) return;
       const s = tabsRef.current;
       const key = e.key.toLowerCase();
-      if (key === "s" && e.shiftKey && s.active) {
+      const typing = (e.target as HTMLElement).closest("input, textarea");
+      const current = s.tabs.find((t) => t.key === s.active);
+      if (key === "s" && !e.shiftKey && current) {
+        e.preventDefault();
+        void saveTab(current);
+      } else if ((key === "z" || key === "y") && current && !typing) {
+        e.preventDefault();
+        void undo(current, key === "y" || e.shiftKey);
+      } else if (key === "s" && e.shiftKey && s.active) {
         e.preventDefault();
         const tab = s.tabs.find((t) => t.key === s.active);
         if (tab) void saveAs(tab);
@@ -245,6 +334,12 @@ export default function App() {
       label: "File",
       items: [
         { label: "Open…", shortcut: "Ctrl+O", disabled: !ready, run: () => void pickFiles() },
+        {
+          label: "Save",
+          shortcut: "Ctrl+S",
+          disabled: !activeTab?.edit?.unsaved,
+          run: () => activeTab && void saveTab(activeTab),
+        },
         { label: "Save As…", shortcut: "Ctrl+Shift+S", disabled: !viewing, run: () => activeTab && void saveAs(activeTab) },
         { label: "Convert to Word…", disabled: !viewing, run: () => setDialog("convert") },
         "separator",
@@ -268,6 +363,9 @@ export default function App() {
     {
       label: "Edit",
       items: [
+        { label: "Undo", shortcut: "Ctrl+Z", disabled: !activeTab?.edit?.can_undo, run: () => activeTab && void undo(activeTab) },
+        { label: "Redo", shortcut: "Ctrl+Y", disabled: !activeTab?.edit?.can_redo, run: () => activeTab && void undo(activeTab, true) },
+        "separator",
         view("Copy", "copy", "Ctrl+C"),
         view("Select all text", "select-all", "Ctrl+A"),
         "separator",
@@ -344,6 +442,27 @@ export default function App() {
           Open…
         </button>
         <button
+          onClick={() => activeTab && void undo(activeTab)}
+          disabled={!activeTab?.edit?.can_undo}
+          title="Undo (Ctrl+Z)"
+        >
+          ↶
+        </button>
+        <button
+          onClick={() => activeTab && void undo(activeTab, true)}
+          disabled={!activeTab?.edit?.can_redo}
+          title="Redo (Ctrl+Y)"
+        >
+          ↷
+        </button>
+        <button
+          onClick={() => activeTab && void saveTab(activeTab)}
+          disabled={!activeTab?.edit?.unsaved}
+          title="Save changes (Ctrl+S)"
+        >
+          Save
+        </button>
+        <button
           onClick={() => activeTab && saveAs(activeTab)}
           disabled={!activeTab?.info?.doc_id}
           title="Save a copy under a new name (Ctrl+Shift+S)"
@@ -370,6 +489,7 @@ export default function App() {
               <span className="tab-name">
                 {tab.locked && "🔒 "}
                 {tab.name}
+                {tab.edit?.unsaved && " •"}
               </span>
               <button
                 className="tab-close"
@@ -390,7 +510,12 @@ export default function App() {
       <main className={activeTab ? "content has-doc" : "content"}>
         {tabs.tabs.map((tab) => (
           <div key={tab.key} className="tab-panel" hidden={tab.key !== tabs.active}>
-            <DocumentPanel tab={tab} active={tab.key === tabs.active} onPassword={(pw) => load(tab.path, pw)} />
+            <DocumentPanel
+              tab={tab}
+              active={tab.key === tabs.active}
+              onPassword={(pw) => load(tab.path, pw)}
+              onEdited={(state) => edited(tab, state)}
+            />
           </div>
         ))}
         {!activeTab && (

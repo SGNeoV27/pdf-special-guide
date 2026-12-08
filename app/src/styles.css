@@ -136,3 +136,11 @@ button.link { border: 0; background: transparent; color: #1f5fa8; padding: 2px 4
 .choices small { opacity: 0.75; }
 .dialog progress { width: 100%; height: 14px; }
 :root[data-theme="dark"] .choices { border-color: #464b52; }
+
+/* Editing */
+.viewer-scroll.editing .textLayer, .viewer-scroll.editing .annotationLayer { pointer-events: none; }
+.viewer-scroll.editing .page { cursor: text; }
+.edit-hint { position: absolute; z-index: 3; left: 50%; transform: translateX(-50%); top: 8px; margin: 0; padding: 6px 12px; border-radius: 6px; background: #174a7c; color: #fff; font-size: 13px; box-shadow: 0 2px 8px rgba(0,0,0,0.25); max-width: 80%; }
+.line-editor { position: absolute; z-index: 5; }
+.line-editor input { display: block; box-sizing: border-box; padding: 2px; border: 2px solid #1f5fa8; border-radius: 3px; background: #fff; font-family: Arial, Helvetica, sans-serif; outline: none; box-shadow: 0 2px 10px rgba(0,0,0,0.25); }
+.line-editor-problem { margin: 4px 0 0; padding: 6px 10px; max-width: 420px; background: #fdecea; color: #7a1f1f; border: 1px solid #f2b8b5; border-radius: 4px; font-size: 13px; }

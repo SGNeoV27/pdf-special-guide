@@ -11,6 +11,8 @@ import { MAX_SCALE, MIN_SCALE, ZOOM_PERCENTAGES, ZOOM_PRESETS, clampPage, rotate
 import { Thumbnails } from "./Thumbnails";
 import { Bookmarks } from "./Bookmarks";
 import { onViewerCommand } from "./viewerCommands";
+import { EditState } from "./engine";
+import { LineEditor, LineTarget, useEditClicks } from "./LineEditor";
 
 type ViewMode = "continuous" | "single" | "two";
 type SidebarTab = "pages" | "bookmarks";
@@ -19,16 +21,30 @@ interface Props {
   docId: string;
   password?: string;
   active: boolean;
+  /** Goes up by one after each change to the document, to show it again. */
+  revision: number;
+  /** Why the text can't be edited, or null when it can. */
+  editBlocked: string | null;
+  onEdited: (state: EditState) => void;
 }
 
 /** One document's pages, toolbar and side panel. Text can be selected, copied and searched. */
-export function Viewer({ docId, password, active }: Props) {
+export function Viewer({ docId, password, active, revision, editBlocked, onEdited }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const parts = useRef<{ viewer: PDFViewer; link: PDFLinkService; bus: EventBus } | null>(null);
+  const restoreRef = useRef<{ scale: string; top: number; left: number } | null>(null);
+  const pdfRef = useRef<PDFDocumentProxy | null>(null);
+  const taskRef = useRef<ReturnType<typeof pdfjsLib.getDocument> | null>(null);
 
-  const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
+  const [pdf, setPdfState] = useState<PDFDocumentProxy | null>(null);
+  const setPdf = (fn: (old: PDFDocumentProxy | null) => PDFDocumentProxy) =>
+    setPdfState((old) => {
+      const next = fn(old);
+      pdfRef.current = next;
+      return next;
+    });
   const [error, setError] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [pageInput, setPageInput] = useState("1");
@@ -40,6 +56,23 @@ export function Viewer({ docId, password, active }: Props) {
   const [query, setQuery] = useState("");
   const [matchCase, setMatchCase] = useState(false);
   const [matches, setMatches] = useState<{ current: number; total: number } | null>(null);
+  const [editMode, setEditMode] = useState(false);
+  const [target, setTarget] = useState<LineTarget | null>(null);
+  const [editNote, setEditNote] = useState<string | null>(null);
+
+  useEditClicks({
+    enabled: editMode && !editBlocked,
+    docId,
+    containerRef,
+    parts,
+    onTarget: (t) => {
+      setEditNote(null);
+      setTarget(t);
+    },
+    onNote: setEditNote,
+  });
+  // A reload redraws the pages: the edit box goes with the old drawing.
+  useEffect(() => setTarget(null), [revision]);
 
   // Build the viewer once, then load this document into it.
   useEffect(() => {
@@ -62,7 +95,12 @@ export function Viewer({ docId, password, active }: Props) {
     parts.current = { viewer, link, bus };
 
     bus.on("pagesinit", () => {
-      viewer.currentScaleValue = "page-width";
+      const keep = restoreRef.current;
+      viewer.currentScaleValue = keep?.scale ?? "page-width";
+      if (keep) {
+        container.scrollTop = keep.top;
+        container.scrollLeft = keep.left;
+      }
     });
     bus.on("pagechanging", (e: { pageNumber: number }) => {
       setPage(e.pageNumber);
@@ -78,6 +116,21 @@ export function Viewer({ docId, password, active }: Props) {
       if (e.matchesCount) setMatches(e.matchesCount);
     });
 
+    return () => {
+      parts.current = null;
+      viewer.setDocument(null as unknown as PDFDocumentProxy);
+    };
+  }, [docId]);
+
+  // Load the document, and load it again after each edit, keeping the place on the page.
+  useEffect(() => {
+    const p = parts.current;
+    if (!p) return;
+    const container = containerRef.current!;
+    const keep = p.viewer.pagesCount
+      ? { scale: p.viewer.currentScaleValue, top: container.scrollTop, left: container.scrollLeft }
+      : null;
+    restoreRef.current = keep;
     let cancelled = false;
     let task: ReturnType<typeof pdfjsLib.getDocument> | null = null;
     (async () => {
@@ -87,23 +140,25 @@ export function Viewer({ docId, password, active }: Props) {
         task = pdfjsLib.getDocument({ data: new Uint8Array(bytes), password, ...PDFJS_ASSETS });
         const doc = await task.promise;
         if (cancelled) return;
-        viewer.setDocument(doc);
-        link.setDocument(doc);
-        setPdf(doc);
+        p.viewer.setDocument(doc);
+        p.link.setDocument(doc);
+        // Free the previous copy of the document once the new one is showing.
+        const previous = taskRef.current;
+        taskRef.current = task;
+        void previous?.destroy();
+        setPdf(() => doc);
+        setError(null);
         const outline = await doc.getOutline();
         if (!cancelled) setHasOutline(!!outline && outline.length > 0);
       } catch (e) {
         if (!cancelled) setError((e as { message?: string }).message ?? String(e));
       }
     })();
-
     return () => {
       cancelled = true;
-      parts.current = null;
-      viewer.setDocument(null as unknown as PDFDocumentProxy);
-      void task?.destroy();
+      if (task && task !== taskRef.current) void task.destroy();
     };
-  }, [docId, password]);
+  }, [docId, password, revision]);
 
   // Fit-to-width and fit-page follow the window size.
   useEffect(() => {
@@ -308,6 +363,18 @@ export function Viewer({ docId, password, active }: Props) {
         >
           ☰
         </button>
+        <button
+          className={editMode ? "on" : ""}
+          onClick={() => {
+            setEditMode(!editMode);
+            setTarget(null);
+            setEditNote(null);
+          }}
+          disabled={!!editBlocked}
+          title={editBlocked ?? "Edit text: click a line to change it"}
+        >
+          ✎ Edit text
+        </button>
         <span className="sep" />
         <button onClick={() => goTo(page - 1)} disabled={page <= 1} title="Previous page">
           ▲
@@ -418,8 +485,24 @@ export function Viewer({ docId, password, active }: Props) {
         )}
         <div className="viewer-main">
           {error && <p className="notice error-notice viewer-error">This file could not be shown: {error}</p>}
-          <div className="viewer-scroll" ref={containerRef} tabIndex={0}>
+          {editMode && (
+            <p className="edit-hint">
+              {editNote ?? "Click a line of text to change it. Enter saves the change to the page, Esc cancels."}
+            </p>
+          )}
+          <div className={`viewer-scroll ${editMode ? "editing" : ""}`} ref={containerRef} tabIndex={0}>
             <div className="pdfViewer" ref={viewerRef} />
+            {target && (
+              <LineEditor
+                docId={docId}
+                target={target}
+                onDone={(state, note) => {
+                  setTarget(null);
+                  setEditNote(note);
+                  if (state) onEdited(state);
+                }}
+              />
+            )}
           </div>
         </div>
       </div>

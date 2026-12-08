@@ -9,6 +9,10 @@ export interface Tab {
   info?: DocumentInfo;
   /** Set while the file needs a password before it can be shown. */
   locked?: boolean;
+  /** Edit history and whether there are changes to save. */
+  edit?: { can_undo: boolean; can_redo: boolean; unsaved: boolean };
+  /** Goes up after each change, so the viewer shows the new version. */
+  revision?: number;
   /** The password the user typed, kept in memory only for the viewer. */
   password?: string;
   error?: string;

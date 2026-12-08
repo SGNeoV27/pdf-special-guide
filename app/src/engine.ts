@@ -97,3 +97,34 @@ export const cancelJob = (jobId: string) => request<JobStatus>("job.cancel", { j
 export function docxName(pdfPath: string): string {
   return pdfPath.replace(/\.pdf$/i, "") + ".docx";
 }
+
+export interface EditState {
+  can_undo: boolean;
+  can_redo: boolean;
+  unsaved: boolean;
+  page_count: number;
+}
+
+export interface LineInfo {
+  found: boolean;
+  text: string;
+  bbox: number[];
+  pdf_rect: number[];
+  size: number;
+  font: string;
+  bold: boolean;
+  color: string;
+}
+
+export interface EditResult extends EditState {
+  status: "ok" | "reflowed" | "unchanged" | "overflow" | "not_found" | "no_text_layer" | "permission_denied";
+  warnings?: string[];
+  fonts?: string[];
+}
+
+export const lineAt = (docId: string, page: number, x: number, y: number) =>
+  request<LineInfo>("edit.line_at", { doc_id: docId, page, x, y });
+export const replaceLine = (docId: string, page: number, bbox: number[], oldText: string, newText: string) =>
+  request<EditResult>("edit.replace_line", { doc_id: docId, page, bbox, old: oldText, new: newText });
+export const undoEdit = (docId: string) => request<EditState>("edit.undo", { doc_id: docId });
+export const redoEdit = (docId: string) => request<EditState>("edit.redo", { doc_id: docId });
