@@ -17,3 +17,4 @@ app/src-tauri/gen/
 app/src-tauri/binaries/*
 !app/src-tauri/binaries/README.md
 engine/build/
+app/public/pdfjs/

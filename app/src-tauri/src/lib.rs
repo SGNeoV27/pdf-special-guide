@@ -13,6 +13,23 @@ async fn engine_request(
     engine.request(&method, params).await
 }
 
+/// The document as it is now, as raw PDF bytes for the viewer.
+/// The engine writes a temporary copy; it is read here and deleted at once.
+#[tauri::command]
+async fn document_bytes(engine: State<'_, Engine>, doc_id: String) -> Result<tauri::ipc::Response, EngineFailure> {
+    let reply = engine.request("document.snapshot", serde_json::json!({ "doc_id": doc_id })).await?;
+    let path = reply
+        .get("path")
+        .and_then(|p| p.as_str())
+        .ok_or_else(|| EngineFailure::new("engine", "The engine did not return a file."))?
+        .to_string();
+    let bytes = std::fs::read(&path);
+    let _ = std::fs::remove_file(&path);
+    bytes
+        .map(tauri::ipc::Response::new)
+        .map_err(|e| EngineFailure::new("cannot_read", format!("The viewer copy could not be read ({e}).")))
+}
+
 /// PDF files named on the command line, e.g. from "Open with" in Explorer.
 #[tauri::command]
 fn startup_files() -> Vec<String> {
@@ -45,6 +62,7 @@ pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let engine = Engine::start(app.handle())?;
             app.manage(engine);
@@ -53,7 +71,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![engine_request, startup_files])
+        .invoke_handler(tauri::generate_handler![engine_request, startup_files, document_bytes])
         .build(tauri::generate_context!())
         .expect("error while building Footes PDF Editor");
 

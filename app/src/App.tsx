@@ -53,7 +53,14 @@ export default function App() {
       try {
         const info = await openDocument(path, password);
         setTabs((s) =>
-          updateTab(s, key, { loading: false, info, locked: info.needs_password, name: info.name, error: undefined }),
+          updateTab(s, key, {
+            loading: false,
+            info,
+            locked: info.needs_password,
+            name: info.name,
+            error: undefined,
+            password: info.needs_password ? undefined : password,
+          }),
         );
         if (!info.needs_password) refreshRecent();
       } catch (e) {
@@ -183,10 +190,13 @@ export default function App() {
         </nav>
       )}
 
-      <main className="content">
-        {activeTab ? (
-          <DocumentPanel tab={activeTab} onPassword={(pw) => load(activeTab.path, pw)} />
-        ) : (
+      <main className={activeTab ? "content has-doc" : "content"}>
+        {tabs.tabs.map((tab) => (
+          <div key={tab.key} className="tab-panel" hidden={tab.key !== tabs.active}>
+            <DocumentPanel tab={tab} active={tab.key === tabs.active} onPassword={(pw) => load(tab.path, pw)} />
+          </div>
+        ))}
+        {!activeTab && (
           <StartPage
             ready={ready}
             recent={recent}

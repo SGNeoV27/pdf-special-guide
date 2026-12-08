@@ -28,7 +28,7 @@ pub struct EngineFailure {
 }
 
 impl EngineFailure {
-    fn new(code: &str, message: impl Into<String>) -> Self {
+    pub fn new(code: &str, message: impl Into<String>) -> Self {
         Self { code: code.into(), message: message.into() }
     }
 }

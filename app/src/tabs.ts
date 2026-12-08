@@ -9,6 +9,8 @@ export interface Tab {
   info?: DocumentInfo;
   /** Set while the file needs a password before it can be shown. */
   locked?: boolean;
+  /** The password the user typed, kept in memory only for the viewer. */
+  password?: string;
   error?: string;
   loading?: boolean;
 }

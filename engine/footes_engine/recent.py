@@ -19,11 +19,17 @@ def set_data_dir(path: str) -> None:
         _db = None
 
 
+def data_dir() -> str:
+    """The engine's own folder: the app's data folder, or one in the user's home."""
+    folder = _data_dir or os.path.join(os.path.expanduser("~"), ".footes-pdf-editor")
+    os.makedirs(folder, exist_ok=True)
+    return folder
+
+
 def _conn() -> sqlite3.Connection:
     global _db
     if _db is None:
-        folder = _data_dir or os.path.join(os.path.expanduser("~"), ".footes-pdf-editor")
-        os.makedirs(folder, exist_ok=True)
+        folder = data_dir()
         _db = sqlite3.connect(os.path.join(folder, "recent.sqlite3"))
         _db.execute(
             "CREATE TABLE IF NOT EXISTS recent ("

@@ -11,19 +11,41 @@
   },
   "app": {
     "windows": [
-      { "title": "Footes PDF Editor", "width": 1200, "height": 800, "minWidth": 800, "minHeight": 500 }
+      {
+        "title": "Footes PDF Editor",
+        "width": 1200,
+        "height": 800,
+        "minWidth": 800,
+        "minHeight": 500
+      }
     ],
-    "security": { "csp": "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'" }
+    "security": {
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:"
+    }
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
+    "targets": [
+      "nsis"
+    ],
     "publisher": "Footes Financial Planning",
     "copyright": "Released under the GNU AGPL-3.0",
     "category": "Productivity",
     "shortDescription": "Edit, convert and organise PDF files",
-    "externalBin": ["binaries/engine"],
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico", "icons/icon.png"],
-    "windows": { "nsis": { "installMode": "currentUser" } }
+    "externalBin": [
+      "binaries/engine"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico",
+      "icons/icon.png"
+    ],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    }
   }
 }

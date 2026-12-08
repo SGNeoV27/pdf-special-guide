@@ -1,9 +1,17 @@
 import { FormEvent, useState } from "react";
-import { formatSize } from "./engine";
 import type { Tab } from "./tabs";
+import { Viewer } from "./Viewer";
 
-/** What one tab shows. Page viewing replaces the details list in the next step. */
-export function DocumentPanel({ tab, onPassword }: { tab: Tab; onPassword: (password: string) => void }) {
+/** What one tab shows: the pages, or why they can't be shown yet. */
+export function DocumentPanel({
+  tab,
+  active,
+  onPassword,
+}: {
+  tab: Tab;
+  active: boolean;
+  onPassword: (password: string) => void;
+}) {
   if (tab.loading) return <p className="hint">Opening {tab.name}…</p>;
   if (tab.locked) return <PasswordForm key={tab.key} tab={tab} onSubmit={onPassword} />;
   if (tab.error || !tab.info)
@@ -16,32 +24,11 @@ export function DocumentPanel({ tab, onPassword }: { tab: Tab; onPassword: (pass
 
   const info = tab.info;
   return (
-    <div>
+    <div className="document">
       {info.repaired && (
-        <p className="notice">This file was damaged. It has been repaired for viewing; your original is unchanged.</p>
+        <p className="notice slim">This file was damaged. It has been repaired for viewing; your original is unchanged.</p>
       )}
-      <dl className="facts">
-        <dt>File</dt>
-        <dd>{info.path}</dd>
-        <dt>Size</dt>
-        <dd>{formatSize(info.size_bytes)}</dd>
-        <dt>Pages</dt>
-        <dd>{info.page_count}</dd>
-        {info.title && (
-          <>
-            <dt>Title</dt>
-            <dd>{info.title}</dd>
-          </>
-        )}
-        {info.author && (
-          <>
-            <dt>Author</dt>
-            <dd>{info.author}</dd>
-          </>
-        )}
-        <dt>Editing</dt>
-        <dd>{info.can_modify ? "Allowed" : "Not allowed by the file's security settings"}</dd>
-      </dl>
+      {info.doc_id && <Viewer docId={info.doc_id} password={tab.password} active={active} />}
     </div>
   );
 }

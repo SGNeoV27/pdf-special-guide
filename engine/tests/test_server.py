@@ -136,3 +136,27 @@ def test_recent_list_survives_restart(tmp_path):
     second = Engine(tmp_path / "data")
     assert [f["name"] for f in second.call("recent.list")["result"]["files"]] == ["lorem-2-pages.pdf"]
     second.close()
+
+
+def test_snapshot_for_viewer(engine):
+    import pymupdf
+
+    r = engine.call("document.open", path=str(CORPUS / "lorem-4-pages.pdf"))["result"]
+    snap = pathlib.Path(engine.call("document.snapshot", doc_id=r["doc_id"])["result"]["path"])
+    with pymupdf.open(snap) as doc:
+        assert doc.page_count == 4
+    snap.unlink()
+    assert engine.call("document.snapshot", doc_id="nope")["error"]["code"] == "not_open"
+
+
+def test_snapshot_of_protected_file_stays_protected(engine):
+    import pymupdf
+
+    r = engine.call("document.open", path=str(CORPUS / "protected.pdf"), password="open-sesame")["result"]
+    snap = pathlib.Path(engine.call("document.snapshot", doc_id=r["doc_id"])["result"]["path"])
+    with pymupdf.open(snap) as doc:
+        assert doc.needs_pass
+        assert doc.authenticate("open-sesame")
+        assert doc.page_count >= 1
+        assert not doc.permissions & pymupdf.PDF_PERM_MODIFY
+    snap.unlink()
