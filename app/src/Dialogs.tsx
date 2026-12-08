@@ -64,6 +64,11 @@ export function PropertiesDialog({ info, onClose }: { info: DocumentInfo; onClos
 
 const SHORTCUTS: [string, string][] = [
   ["Ctrl+O", "Open"],
+  ["Ctrl+S", "Save changes"],
+  ["Ctrl+Z / Ctrl+Y", "Undo / redo"],
+  ["Enter / Esc", "Apply / cancel a text change"],
+  ["Ctrl+click, Shift+click", "Choose several page thumbnails"],
+  ["Delete", "Delete chosen pages (in the thumbnails)"],
   ["Ctrl+Shift+S", "Save As"],
   ["Ctrl+W", "Close tab"],
   ["Ctrl+Tab / Ctrl+Shift+Tab", "Next / previous tab"],

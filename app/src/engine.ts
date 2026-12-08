@@ -128,3 +128,16 @@ export const replaceLine = (docId: string, page: number, bbox: number[], oldText
   request<EditResult>("edit.replace_line", { doc_id: docId, page, bbox, old: oldText, new: newText });
 export const undoEdit = (docId: string) => request<EditState>("edit.undo", { doc_id: docId });
 export const redoEdit = (docId: string) => request<EditState>("edit.redo", { doc_id: docId });
+
+export const rotatePages = (docId: string, pages: number[], angle: 90 | -90 | 180) =>
+  request<EditState>("pages.rotate", { doc_id: docId, pages, angle });
+export const deletePages = (docId: string, pages: number[]) =>
+  request<EditState>("pages.delete", { doc_id: docId, pages });
+export const movePages = (docId: string, pages: number[], to: number) =>
+  request<EditState & { first: number }>("pages.move", { doc_id: docId, pages, to });
+export const insertBlankPage = (docId: string, at: number) =>
+  request<EditState & { first: number }>("pages.insert_blank", { doc_id: docId, at });
+export const insertFilePages = (docId: string, path: string, at: number) =>
+  request<EditState & { first: number; count: number }>("pages.insert_file", { doc_id: docId, path, at });
+export const extractPages = (docId: string, pages: number[], path: string) =>
+  request<{ path: string; name: string; pages: number }>("pages.extract", { doc_id: docId, pages, path, overwrite: true });

@@ -17,7 +17,14 @@ export type ViewerCommand =
   | "select-all"
   | "copy"
   | "first-page"
-  | "last-page";
+  | "last-page"
+  | "pages-rotate-left"
+  | "pages-rotate-right"
+  | "pages-delete"
+  | "pages-insert-blank"
+  | "pages-insert-file"
+  | "pages-extract"
+  | "edit-mode";
 
 const EVENT = "footes-viewer-command";
 

@@ -11,7 +11,16 @@ import { MAX_SCALE, MIN_SCALE, ZOOM_PERCENTAGES, ZOOM_PRESETS, clampPage, rotate
 import { Thumbnails } from "./Thumbnails";
 import { Bookmarks } from "./Bookmarks";
 import { onViewerCommand } from "./viewerCommands";
-import { EditState } from "./engine";
+import {
+  EditState,
+  deletePages,
+  extractPages,
+  insertBlankPage,
+  insertFilePages,
+  movePages,
+  rotatePages,
+} from "./engine";
+import { ask, message as showMessage, open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { LineEditor, LineTarget, useEditClicks } from "./LineEditor";
 
 type ViewMode = "continuous" | "single" | "two";
@@ -59,6 +68,8 @@ export function Viewer({ docId, password, active, revision, editBlocked, onEdite
   const [editMode, setEditMode] = useState(false);
   const [target, setTarget] = useState<LineTarget | null>(null);
   const [editNote, setEditNote] = useState<string | null>(null);
+  const [selected, setSelected] = useState<number[]>([]);
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
 
   useEditClicks({
     enabled: editMode && !editBlocked,
@@ -288,6 +299,56 @@ export function Viewer({ docId, password, active, revision, editBlocked, onEdite
     }
   }, [active]);
 
+  // ---- page organisation (the chosen pages, or the page on screen)
+  const chosen = () => (selected.length ? [...selected].sort((a, b) => a - b) : [page - 1]);
+
+  async function pageChange(run: () => Promise<EditState & { first?: number; count?: number }>, count?: number) {
+    setMenuAt(null);
+    try {
+      const r = await run();
+      onEdited(r);
+      if (r.first !== undefined) {
+        const n = r.count ?? count ?? 1;
+        setSelected(Array.from({ length: n }, (_, i) => r.first! + i));
+      } else {
+        setSelected((s) => s.filter((p) => p < r.page_count));
+      }
+    } catch (e) {
+      await showMessage((e as Error).message, { title: "Pages not changed", kind: "error" });
+    }
+  }
+
+  const pageActions = {
+    rotate: (angle: 90 | -90) => pageChange(() => rotatePages(docId, chosen(), angle)),
+    remove: async () => {
+      const pages = chosen();
+      const label = pages.length === 1 ? `page ${pages[0] + 1}` : `${pages.length} pages`;
+      if (await ask(`Delete ${label}? You can undo this with Ctrl+Z.`, { title: "Delete pages", kind: "warning", okLabel: "Delete", cancelLabel: "Cancel" })) {
+        setSelected([]);
+        await pageChange(() => deletePages(docId, pages));
+      }
+    },
+    move: (pages: number[], to: number) => pageChange(() => movePages(docId, pages, to), pages.length),
+    blank: () => pageChange(() => insertBlankPage(docId, Math.max(...chosen()) + 1)),
+    fromFile: async () => {
+      const path = await openDialog({ multiple: false, filters: [{ name: "PDF files", extensions: ["pdf"] }] });
+      if (typeof path === "string") await pageChange(() => insertFilePages(docId, path, Math.max(...chosen()) + 1));
+    },
+    extract: async () => {
+      setMenuAt(null);
+      const pages = chosen();
+      const path = await saveDialog({ filters: [{ name: "PDF files", extensions: ["pdf"] }], defaultPath: "Pages.pdf" });
+      if (!path) return;
+      try {
+        const r = await extractPages(docId, pages, path);
+        setEditNote(`Saved ${r.pages} page${r.pages === 1 ? "" : "s"} as ${r.name}.`);
+      } catch (e) {
+        await showMessage((e as Error).message, { title: "Not saved", kind: "error" });
+      }
+    },
+  };
+  const canChangePages = !editBlocked;
+
   function selectAllText() {
     const container = containerRef.current;
     if (!container) return;
@@ -324,6 +385,18 @@ export function Viewer({ docId, password, active, revision, editBlocked, onEdite
         case "copy":
           document.execCommand("copy");
           return;
+        case "edit-mode":
+          if (!editBlocked) setEditMode((m) => !m);
+          return;
+      }
+      if (!canChangePages) return;
+      switch (cmd) {
+        case "pages-rotate-left": return void pageActions.rotate(-90);
+        case "pages-rotate-right": return void pageActions.rotate(90);
+        case "pages-delete": return void pageActions.remove();
+        case "pages-insert-blank": return void pageActions.blank();
+        case "pages-insert-file": return void pageActions.fromFile();
+        case "pages-extract": return void pageActions.extract();
       }
     });
   });
@@ -459,6 +532,21 @@ export function Viewer({ docId, password, active, revision, editBlocked, onEdite
         </div>
       </div>
 
+      {menuAt && (
+        <PageMenu
+          at={menuAt}
+          count={chosen().length}
+          onClose={() => setMenuAt(null)}
+          items={[
+            ["Turn left", () => pageActions.rotate(-90)],
+            ["Turn right", () => pageActions.rotate(90)],
+            ["Insert blank page after", pageActions.blank],
+            ["Insert pages from a file after…", pageActions.fromFile],
+            ["Save as a new PDF…", pageActions.extract],
+            ["Delete", pageActions.remove],
+          ]}
+        />
+      )}
       <div className="viewer-body">
         {sidebar && pdf && (
           <aside className="sidebar">
@@ -477,7 +565,40 @@ export function Viewer({ docId, password, active, revision, editBlocked, onEdite
               </button>
             </div>
             {sidebar === "pages" ? (
-              <Thumbnails pdf={pdf} current={page} rotation={rotation} onSelect={goTo} />
+              <>
+                {canChangePages && (
+                  <div className="pages-bar" role="toolbar" aria-label="Pages">
+                    <button onClick={() => pageActions.rotate(-90)} title="Turn chosen pages left">⟲</button>
+                    <button onClick={() => pageActions.rotate(90)} title="Turn chosen pages right">⟳</button>
+                    <button onClick={pageActions.blank} title="Insert a blank page after">＋</button>
+                    <button onClick={pageActions.remove} title="Delete chosen pages (Delete)">🗑</button>
+                  </div>
+                )}
+                <div
+                  className="thumbs-wrap"
+                  onKeyDown={(e) => {
+                    if (e.key === "Delete" && canChangePages) {
+                      e.preventDefault();
+                      void pageActions.remove();
+                    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
+                      e.preventDefault();
+                      setSelected(Array.from({ length: pageCount }, (_, i) => i));
+                    }
+                  }}
+                >
+                  <Thumbnails
+                    pdf={pdf}
+                    current={page}
+                    rotation={rotation}
+                    selected={selected}
+                    onSelect={setSelected}
+                    onGo={goTo}
+                    onMove={canChangePages ? pageActions.move : undefined}
+                    onContextMenu={canChangePages ? (e) => setMenuAt({ x: e.clientX, y: e.clientY }) : undefined}
+                  />
+                </div>
+                {selected.length > 1 && <p className="muted pad small">{selected.length} pages chosen</p>}
+              </>
             ) : (
               <Bookmarks pdf={pdf} onSelect={(dest) => parts.current?.link.goToDestination(dest)} />
             )}
@@ -507,5 +628,49 @@ export function Viewer({ docId, password, active, revision, editBlocked, onEdite
         </div>
       </div>
     </div>
+  );
+}
+
+/** Right-click menu for thumbnails. */
+function PageMenu({
+  at,
+  count,
+  items,
+  onClose,
+}: {
+  at: { x: number; y: number };
+  count: number;
+  items: [string, () => void][];
+  onClose: () => void;
+}) {
+  useEffect(() => {
+    const close = () => onClose();
+    window.addEventListener("mousedown", close);
+    window.addEventListener("keydown", close);
+    return () => {
+      window.removeEventListener("mousedown", close);
+      window.removeEventListener("keydown", close);
+    };
+  }, [onClose]);
+  return (
+    <ul className="menu-list context-menu" role="menu" style={{ left: at.x, top: at.y }}>
+      <li className="menu-heading">{count === 1 ? "1 page" : `${count} pages`}</li>
+      {items.map(([label, run]) => (
+        <li
+          key={label}
+          role="menuitem"
+          className="menu-item"
+          onMouseDown={(e) => {
+            e.stopPropagation();
+            onClose();
+            run();
+          }}
+        >
+          <span />
+          <span className="menu-label">{label}</span>
+          <span />
+        </li>
+      ))}
+    </ul>
   );
 }

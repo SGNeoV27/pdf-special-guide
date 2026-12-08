@@ -425,6 +425,133 @@ def edit_redo(params: dict) -> dict:
     return _edit_state(doc_id)
 
 
+# ---------------------------------------------------------------- page organisation
+
+def _page_list(doc: pymupdf.Document, params: dict) -> list[int]:
+    pages = params.get("pages")
+    if not isinstance(pages, list) or not pages:
+        raise EngineError("bad_request", "No pages were chosen.")
+    if not all(isinstance(n, int) and 0 <= n < doc.page_count for n in pages):
+        raise EngineError("bad_request", "One of the chosen pages does not exist.")
+    return sorted(set(pages))
+
+
+def _change(doc_id: str, action) -> dict:
+    """Run a change to the document with undo, refusing if the file forbids changes."""
+    doc = get_document(doc_id)
+    reason = editing.check_can_edit(doc)
+    if reason:
+        raise EngineError("cannot_edit", reason)
+    before = doc.tobytes()
+    try:
+        extra = action(doc) or {}
+    except EngineError:
+        _reopen(doc_id, before)
+        raise
+    except Exception as exc:
+        _reopen(doc_id, before)
+        raise EngineError("change_failed", f"The pages could not be changed ({exc}). Nothing was changed.")
+    history = _undo.setdefault(doc_id, [])
+    history.append(before)
+    del history[:-UNDO_LIMIT]
+    _redo[doc_id] = []
+    _version[doc_id] = _version.get(doc_id, 0) + 1
+    return {**extra, **_edit_state(doc_id)}
+
+
+def pages_rotate(params: dict) -> dict:
+    angle = params.get("angle")
+    if angle not in (90, -90, 180):
+        raise EngineError("bad_request", "Pages turn by 90, -90 or 180 degrees.")
+
+    def action(doc):
+        for n in _page_list(doc, params):
+            doc[n].set_rotation((doc[n].rotation + angle) % 360)
+    return _change(params.get("doc_id"), action)
+
+
+def pages_delete(params: dict) -> dict:
+    def action(doc):
+        pages = _page_list(doc, params)
+        if len(pages) >= doc.page_count:
+            raise EngineError("bad_request", "A PDF needs at least one page, so not every page can be deleted.")
+        doc.delete_pages(pages)
+    return _change(params.get("doc_id"), action)
+
+
+def pages_move(params: dict) -> dict:
+    """Move the chosen pages so they sit before page `to` (0-based; page_count = at the end)."""
+    def action(doc):
+        pages = _page_list(doc, params)
+        to = params.get("to")
+        if not isinstance(to, int) or not 0 <= to <= doc.page_count:
+            raise EngineError("bad_request", "No such place to move the pages to.")
+        rest = [n for n in range(doc.page_count) if n not in pages]
+        at = len([n for n in rest if n < to])
+        order = rest[:at] + pages + rest[at:]
+        if order != list(range(doc.page_count)):
+            doc.select(order)
+        return {"first": at}
+    return _change(params.get("doc_id"), action)
+
+
+def pages_insert_blank(params: dict) -> dict:
+    """Insert an empty page at position `at`, the same size as its neighbour."""
+    def action(doc):
+        at = params.get("at")
+        if not isinstance(at, int) or not 0 <= at <= doc.page_count:
+            raise EngineError("bad_request", "No such place to insert a page.")
+        model = doc[min(at, doc.page_count - 1)].rect
+        doc.new_page(pno=at, width=model.width, height=model.height)
+        return {"first": at}
+    return _change(params.get("doc_id"), action)
+
+
+def pages_insert_file(params: dict) -> dict:
+    """Insert all pages of another PDF at position `at`."""
+    def action(doc):
+        at = params.get("at")
+        if not isinstance(at, int) or not 0 <= at <= doc.page_count:
+            raise EngineError("bad_request", "No such place to insert pages.")
+        src, info = _load(params.get("path"), params.get("password"))
+        try:
+            if info["needs_password"]:
+                raise EngineError("needs_password", f"{info['name']} is protected; open it first to give its password.")
+            doc.insert_pdf(src, start_at=at)
+            return {"first": at, "count": src.page_count}
+        finally:
+            src.close()
+    return _change(params.get("doc_id"), action)
+
+
+def pages_extract(params: dict) -> dict:
+    """Save the chosen pages as a new PDF. The open document is not changed."""
+    doc = get_document(params.get("doc_id"))
+    pages = _page_list(doc, params)
+    out = params.get("path")
+    if not out or not isinstance(out, str):
+        raise EngineError("bad_request", "No file path was given.")
+    out = os.path.abspath(out)
+    if not out.lower().endswith(".pdf"):
+        out += ".pdf"
+    if os.path.exists(out) and not params.get("overwrite"):
+        raise EngineError("exists", f"{os.path.basename(out)} already exists.")
+    if editing.check_can_edit(doc):
+        raise EngineError("cannot_edit", "This file's security settings don't allow taking pages out of it.")
+    new = pymupdf.open()
+    for n in pages:
+        new.insert_pdf(doc, from_page=n, to_page=n)
+    fd, tmp = tempfile.mkstemp(prefix=".~", suffix=".pdf.tmp", dir=os.path.dirname(out))
+    os.close(fd)
+    try:
+        new.save(tmp, garbage=3, deflate=True)
+        os.replace(tmp, out)
+    finally:
+        new.close()
+        _remove_quietly(tmp)
+    return {"path": out, "name": os.path.basename(out), "pages": len(pages)}
+
+
 def edit_state(params: dict) -> dict:
     doc_id = params.get("doc_id")
     get_document(doc_id)
@@ -473,6 +600,12 @@ METHODS = {
     "edit.undo": edit_undo,
     "edit.redo": edit_redo,
     "edit.state": edit_state,
+    "pages.rotate": pages_rotate,
+    "pages.delete": pages_delete,
+    "pages.move": pages_move,
+    "pages.insert_blank": pages_insert_blank,
+    "pages.insert_file": pages_insert_file,
+    "pages.extract": pages_extract,
     "settings.get": settings_get,
     "settings.set": settings_set,
     "recent.list": recent_list,

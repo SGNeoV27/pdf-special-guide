@@ -391,3 +391,67 @@ def test_edit_refused_on_scans_and_locked_files(engine):
     assert engine.call("edit.line_at", doc_id=doc_id, page=0, x=100, y=500)["error"]["code"] == "no_text"
     doc_id = engine.call("document.open", path=str(CORPUS / "protected.pdf"), password="open-sesame")["result"]["doc_id"]
     assert engine.call("edit.line_at", doc_id=doc_id, page=0, x=100, y=500)["error"]["code"] == "cannot_edit"
+
+
+def _texts(engine, doc_id):
+    """First words of each page, to follow pages around."""
+    import pymupdf
+
+    snap = pathlib.Path(engine.call("document.snapshot", doc_id=doc_id)["result"]["path"])
+    with pymupdf.open(snap) as d:
+        out = [(p.get_text().split() or ["<blank>"])[0:3] for p in d], [p.rotation for p in d]
+    snap.unlink()
+    return out
+
+
+def _numbered_pdf(tmp_path, n=5, name="pages.pdf"):
+    import pymupdf
+
+    doc = pymupdf.open()
+    for i in range(n):
+        doc.new_page().insert_text((72, 72), f"Page {i + 1} marker")
+    path = tmp_path / name
+    doc.save(path)
+    return path
+
+
+def test_page_organisation(engine, tmp_path):
+    path = _numbered_pdf(tmp_path)
+    doc_id = engine.call("document.open", path=str(path))["result"]["doc_id"]
+    first = lambda: [t[1] for t in _texts(engine, doc_id)[0]]
+
+    r = engine.call("pages.move", doc_id=doc_id, pages=[3, 4], to=0)["result"]
+    assert first() == ["4", "5", "1", "2", "3"] and r["can_undo"]
+    engine.call("pages.move", doc_id=doc_id, pages=[0], to=5)
+    assert first() == ["5", "1", "2", "3", "4"]
+    engine.call("pages.delete", doc_id=doc_id, pages=[0, 2])
+    assert first() == ["1", "3", "4"]
+    assert engine.call("pages.delete", doc_id=doc_id, pages=[0, 1, 2])["error"]["code"] == "bad_request"
+    engine.call("pages.rotate", doc_id=doc_id, pages=[1], angle=90)
+    assert _texts(engine, doc_id)[1] == [0, 90, 0]
+    r = engine.call("pages.insert_blank", doc_id=doc_id, at=1)["result"]
+    assert r["page_count"] == 4 and _texts(engine, doc_id)[0][1] == ["<blank>"]
+    other = _numbered_pdf(tmp_path, 2, "other.pdf")
+    r = engine.call("pages.insert_file", doc_id=doc_id, path=str(other), at=4)["result"]
+    assert r["page_count"] == 6 and r["count"] == 2
+    for _ in range(5):
+        engine.call("edit.undo", doc_id=doc_id)
+    assert first() == ["4", "5", "1", "2", "3"]  # back to just after the first move
+
+
+def test_extract_pages(engine, tmp_path):
+    import pymupdf
+
+    path = _numbered_pdf(tmp_path)
+    doc_id = engine.call("document.open", path=str(path))["result"]["doc_id"]
+    out = tmp_path / "two.pdf"
+    r = engine.call("pages.extract", doc_id=doc_id, pages=[4, 1], path=str(out))["result"]
+    assert r["pages"] == 2
+    with pymupdf.open(out) as d:
+        assert [p.get_text().split()[1] for p in d] == ["2", "5"]
+    assert engine.call("edit.state", doc_id=doc_id)["result"]["unsaved"] is False
+
+
+def test_pages_refused_when_locked(engine):
+    doc_id = engine.call("document.open", path=str(CORPUS / "protected.pdf"), password="open-sesame")["result"]["doc_id"]
+    assert engine.call("pages.rotate", doc_id=doc_id, pages=[0], angle=90)["error"]["code"] == "cannot_edit"

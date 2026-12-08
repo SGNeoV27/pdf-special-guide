@@ -370,6 +370,8 @@ export default function App() {
         view("Select all text", "select-all", "Ctrl+A"),
         "separator",
         view("Find…", "find", "Ctrl+F"),
+        "separator",
+        view("Edit text", "edit-mode"),
       ],
     },
     {
@@ -402,6 +404,13 @@ export default function App() {
     {
       label: "Document",
       items: [
+        view("Turn chosen pages left", "pages-rotate-left"),
+        view("Turn chosen pages right", "pages-rotate-right"),
+        view("Insert blank page", "pages-insert-blank"),
+        view("Insert pages from a file…", "pages-insert-file"),
+        view("Save chosen pages as a new PDF…", "pages-extract"),
+        view("Delete chosen pages", "pages-delete"),
+        "separator",
         view("First page", "first-page", "Home"),
         view("Last page", "last-page", "End"),
         "separator",
