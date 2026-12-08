@@ -116,7 +116,9 @@ def installed_fonts() -> dict[tuple[str, bool, bool], tuple[str, str]]:
         if not root.exists():
             continue
         for path in root.rglob("*"):
-            if path.suffix.lower() not in (".ttf", ".otf"):
+            # .ttc collections: PyMuPDF opens the first font in the file, which is the regular style
+            # for the common cases (e.g. Cambria in cambria.ttc).
+            if path.suffix.lower() not in (".ttf", ".otf", ".ttc"):
                 continue
             try:
                 font = pymupdf.Font(fontfile=str(path))

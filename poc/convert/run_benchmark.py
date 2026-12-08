@@ -45,6 +45,16 @@ def prepare(src: Path, tmp: Path) -> Path:
     return out
 
 
+def _end_started_word(docx_out: Path) -> None:
+    """End only the hidden Word process a timed-out conversion started (recorded by the converter)."""
+    pid_file = docx_out.with_suffix(".wordpid")
+    if not pid_file.exists():
+        return
+    for pid in pid_file.read_text().split():
+        subprocess.run(["taskkill", "/PID", pid, "/F"], capture_output=True)
+    pid_file.unlink(missing_ok=True)
+
+
 def side_by_side(source: Path, rendered: Path, out_png: Path) -> None:
     with pymupdf.open(source) as a, pymupdf.open(rendered) as b:
         pa = a[0].get_pixmap(dpi=50)
@@ -105,11 +115,15 @@ def main() -> int:
                     side_by_side(readable, rendered, OUT / f"{stem}.png")
                     result.update(scored)
                     result["status"] = "ok"
+                except subprocess.TimeoutExpired:
+                    result["seconds"] = round(time.perf_counter() - started, 1)
+                    result["status"] = f"error: timed out after {timeout} s"
+                    _end_started_word(docx_out)
                 except Exception as exc:  # record and continue; one failure must not stop the run
                     result["seconds"] = round(time.perf_counter() - started, 1)
                     result["status"] = f"error: {exc}".splitlines()[0][:200]
                     (OUT / f"{stem}.error.txt").write_text(traceback.format_exc(), encoding="utf-8")
-                print(result)
+                print(result, flush=True)  # progress as each conversion finishes
                 results.append(result)
 
     fields = ["file", "category", "converter", "status", "seconds", "text_similarity", "visual_similarity",

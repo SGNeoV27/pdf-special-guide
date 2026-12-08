@@ -4,7 +4,7 @@
 - **Corpus:** 12 files in `poc/corpus/public` (see its manifest)
 - **Raw results:** [convert-results-2026-12-08.csv](convert-results-2026-12-08.csv)
 - **Re-run:** `python -m poc.convert.run_benchmark` (outputs to `poc/output/convert/`)
-- **Renderer for scoring:** LibreOffice (Linux run). On a Windows PC with Word installed, the benchmark renders with Word instead and also runs Word's own conversion as a reference.
+- **Renderer for scoring:** LibreOffice (Linux run) and Microsoft Word (Windows run on Neo's PC, see the end of this file).
 
 ## Candidates
 
@@ -47,3 +47,26 @@ This keeps the stack free and AGPL-compatible. The next round should improve the
 - Run on Windows with Microsoft Word as renderer and reference
 - Real-world Word exports and genuine scanner/phone captures
 - Documents with many images, multi-column flowing text across pages, right-to-left or non-Latin scripts
+
+## Windows run on Neo's PC (2026-12-08)
+
+Microsoft Word (Microsoft 365) rendered the Word files for scoring, and Word's own PDF conversion ran as a reference. LibreOffice, Tesseract and Ghostscript weren't installed, so only pdf2docx and Word were compared.
+
+| File | pdf2docx text / visual | Word text / visual |
+|---|---|---|
+| Lorem 2–12 pages (5 files) | 0.99 / 0.95–0.96 | 0.99 / 0.67–0.73 |
+| Financial report | 0.960 / 0.945 | 0.957 / 0.714 |
+| Multi-column newsletter | 0.963 / 0.920 | 0.956 / 0.793 (one extra page) |
+| Fillable form | 0.856 / 0.872 | 0.846 / 0.814 |
+| Word export (generated) | 0.999 / 0.547 | 0.985 / 0.452 |
+| Scanned | 0.000 / 0.996 (picture only) | 0.636 / 0.837 (Word runs OCR) |
+| Protected | 0.993 / 0.956 | 0.992 / 0.707 |
+| Large, 160 pages | 0.997 / 0.954 | 0.991 / 0.727 (5 extra pages) |
+| Neo's Save As PDF | 1.000 / 0.667 | 1.000 / 0.755 |
+| Neo's Print to PDF | 0.988 / 0.842 | 0.991 / 0.716 |
+
+**pdf2docx is visually closer than Word's own conversion on 12 of 14 files** and matches or beats it on text everywhere except the scan, where Word runs OCR. Word wins on the scan and on Neo's Save As PDF sample.
+
+Trade-off to judge by eye: pdf2docx keeps layout partly by placing page content in layout tables (one per page on the plain lorem files). It looks faithful but is clumsier to edit than Word's free-flowing paragraphs. Compare `lorem-4-pages__pdf2docx.docx` with `lorem-4-pages__word-reference.docx`.
+
+Windows issues found and fixed: Word's "will now convert your PDF" notice blocks hidden automation (fixed with the per-user DisableConvertPdfWarning option, set with Neo's permission). Word can't open PDFs in OneDrive-synced folders (now uses a local temporary copy). A timed-out conversion left a hidden Word running (the benchmark now ends only the Word process it started).

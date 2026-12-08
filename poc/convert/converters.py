@@ -129,15 +129,39 @@ def word_reflow_convert(pdf: Path, out: Path) -> None:
         raise RuntimeError("Microsoft Word reference only runs on Windows")
     import win32com.client
 
+    before = _word_pids()
     word = win32com.client.DispatchEx("Word.Application")
+    # Record the Word process we started, so the benchmark can end it if this conversion times out
+    # (and never touches a Word window the user has open).
+    ours = _word_pids() - before
+    out.with_suffix(".wordpid").write_text(" ".join(str(p) for p in ours))
     word.Visible = False
     word.DisplayAlerts = 0
-    try:
-        doc = word.Documents.Open(str(pdf.resolve()), ConfirmConversions=False, ReadOnly=True)
-        doc.SaveAs2(str(out.resolve()), FileFormat=16)  # wdFormatDocumentDefault (.docx)
-        doc.Close(False)
-    finally:
-        word.Quit()
+    # Word fails ("Command failed") opening PDFs from OneDrive-synced folders: work on local temp copies.
+    with tempfile.TemporaryDirectory() as tmp:
+        local_pdf = Path(tmp, "input.pdf")
+        local_docx = Path(tmp, "output.docx")
+        shutil.copy(pdf, local_pdf)
+        try:
+            doc = word.Documents.Open(str(local_pdf), ConfirmConversions=False, ReadOnly=True)
+            doc.SaveAs2(str(local_docx), FileFormat=16)  # wdFormatDocumentDefault (.docx)
+            doc.Close(False)
+        finally:
+            word.Quit()
+        shutil.copy(local_docx, out)
+    out.with_suffix(".wordpid").unlink(missing_ok=True)
+
+
+def _word_pids() -> set[int]:
+    """Process ids of running WINWORD.EXE instances (Windows only)."""
+    result = subprocess.run(["tasklist", "/FI", "IMAGENAME eq WINWORD.EXE", "/FO", "CSV", "/NH"],
+                            capture_output=True, text=True)
+    pids = set()
+    for line in result.stdout.splitlines():
+        parts = [x.strip('"') for x in line.split('","')]
+        if len(parts) > 1 and parts[1].isdigit():
+            pids.add(int(parts[1]))
+    return pids
 
 
 CONVERTERS = {

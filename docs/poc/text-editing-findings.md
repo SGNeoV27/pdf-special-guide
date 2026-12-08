@@ -52,3 +52,7 @@ PDFs usually embed only the letters they use. So typing a letter that isn't in t
 4. **Moving content up** leaves any background shading behind the paragraph unchanged. Images behind a paragraph that extend below it block the move.
 5. **Windows run:** confirm Aptos/Calibri are picked up as installed fonts, and test real documents with headers, footers and multiple columns.
 6. A **Windows-installed-font check in CI** (windows-latest has Calibri, Cambria, Arial) would catch font-matching regressions.
+
+## Windows run on Neo's PC (2026-12-08)
+
+60 tests passed, 1 skipped (Tesseract not installed). **29 of 29 editing cases passed.** Aptos was found in Microsoft 365's cloud-font folder in all four styles, so edits on both of Neo's Word PDFs (Save As and Print to PDF) kept Aptos: small fixes reused the embedded font, and larger rewrites used the installed Aptos. Helvetica maps to Arial and Carlito to Calibri for Word output. Regular Cambria (in a .ttc file) was missed by the font index; .ttc files are now read.
