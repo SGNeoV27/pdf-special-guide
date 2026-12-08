@@ -150,3 +150,12 @@ export const insertFilePages = (docId: string, path: string, at: number) =>
   request<EditState & { first: number; count: number }>("pages.insert_file", { doc_id: docId, path, at });
 export const extractPages = (docId: string, pages: number[], path: string) =>
   request<{ path: string; name: string; pages: number }>("pages.extract", { doc_id: docId, pages, path, overwrite: true });
+/** Put a picture (such as a signature) on a page inside a box in PDF points [x0, y0, x1, y1]. */
+export const insertImage = (docId: string, page: number, rect: number[], path: string, clearWhite: boolean) =>
+  request<EditState & { pdf_rect: number[] }>("images.insert", {
+    doc_id: docId,
+    page,
+    rect,
+    path,
+    clear_white: clearWhite,
+  });

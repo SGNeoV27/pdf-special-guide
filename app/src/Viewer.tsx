@@ -22,6 +22,7 @@ import {
 } from "./engine";
 import { ask, message as showMessage, open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { LineEditor, LineTarget, useEditClicks } from "./LineEditor";
+import { ImagePlacer, Placing } from "./ImagePlacer";
 
 type ViewMode = "continuous" | "single" | "two";
 type SidebarTab = "pages" | "bookmarks";
@@ -70,6 +71,33 @@ export function Viewer({ docId, password, active, revision, editBlocked, onEdite
   const [editNote, setEditNote] = useState<string | null>(null);
   const [selected, setSelected] = useState<number[]>([]);
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
+  const [placing, setPlacing] = useState<Placing | null>(null);
+  const [placeNote, setPlaceNote] = useState<string | null>(null);
+
+  /** Choose a picture, then wait for the user to put it on a page. */
+  async function startImage() {
+    if (editBlocked) return;
+    const path = await openDialog({
+      multiple: false,
+      title: "Choose a picture or signature",
+      filters: [{ name: "Pictures", extensions: ["png", "jpg", "jpeg", "bmp", "gif", "tif", "tiff"] }],
+    });
+    if (typeof path !== "string") return;
+    setEditMode(false);
+    setTarget(null);
+    setPlaceNote(null);
+    setPlacing({ path, name: path.split(/[\\/]/).pop() ?? "Picture", clearWhite: placing?.clearWhite ?? true });
+  }
+
+  // Esc stops placing a picture.
+  useEffect(() => {
+    if (!placing) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setPlacing(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [placing]);
 
   useEditClicks({
     enabled: editMode && !editBlocked,
@@ -386,8 +414,13 @@ export function Viewer({ docId, password, active, revision, editBlocked, onEdite
           document.execCommand("copy");
           return;
         case "edit-mode":
-          if (!editBlocked) setEditMode((m) => !m);
+          if (!editBlocked) {
+            setPlacing(null);
+            setEditMode((m) => !m);
+          }
           return;
+        case "insert-image":
+          return void startImage();
       }
       if (!canChangePages) return;
       switch (cmd) {
@@ -447,6 +480,14 @@ export function Viewer({ docId, password, active, revision, editBlocked, onEdite
           title={editBlocked ?? "Edit text: click a paragraph to change it"}
         >
           ✎ Edit text
+        </button>
+        <button
+          className={placing ? "on" : ""}
+          onClick={() => (placing ? setPlacing(null) : void startImage())}
+          disabled={!!editBlocked}
+          title={editBlocked ?? "Insert a picture, such as a signature"}
+        >
+          ✍ Insert image
         </button>
         <span className="sep" />
         <button onClick={() => goTo(page - 1)} disabled={page <= 1} title="Previous page">
@@ -611,8 +652,43 @@ export function Viewer({ docId, password, active, revision, editBlocked, onEdite
               {editNote ?? "Click a paragraph to change it. Ctrl+Enter puts the change on the page, Esc cancels."}
             </p>
           )}
-          <div className={`viewer-scroll ${editMode ? "editing" : ""}`} ref={containerRef} tabIndex={0}>
+          {placing && (
+            <div className="edit-hint place-hint">
+              <span>
+                {placeNote ?? `Drag a box on the page where "${placing.name}" should go, or click to place it. Esc cancels.`}
+              </span>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={placing.clearWhite}
+                  onChange={(e) => setPlacing({ ...placing, clearWhite: e.target.checked })}
+                />{" "}
+                Make white background see-through
+              </label>
+              <button onClick={() => setPlacing(null)}>Cancel</button>
+            </div>
+          )}
+          {!placing && !editMode && placeNote && <p className="edit-hint" onClick={() => setPlaceNote(null)}>{placeNote}</p>}
+          <div
+            className={`viewer-scroll ${editMode ? "editing" : ""} ${placing ? "placing" : ""}`}
+            ref={containerRef}
+            tabIndex={0}
+          >
             <div className="pdfViewer" ref={viewerRef} />
+            {placing && (
+              <ImagePlacer
+                docId={docId}
+                placing={placing}
+                containerRef={containerRef}
+                parts={parts}
+                onDone={(state, index) => {
+                  setPlacing(null);
+                  setPlaceNote(`Picture added to page ${index + 1}. Use Undo (Ctrl+Z) to take it away again.`);
+                  onEdited(state);
+                }}
+                onProblem={(m) => setPlaceNote(m)}
+              />
+            )}
             {target && (
               <LineEditor
                 docId={docId}

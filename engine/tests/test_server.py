@@ -455,3 +455,56 @@ def test_extract_pages(engine, tmp_path):
 def test_pages_refused_when_locked(engine):
     doc_id = engine.call("document.open", path=str(CORPUS / "protected.pdf"), password="open-sesame")["result"]["doc_id"]
     assert engine.call("pages.rotate", doc_id=doc_id, pages=[0], angle=90)["error"]["code"] == "cannot_edit"
+
+
+def _signature_png(path):
+    """A dark scribble on white paper, like a scanned signature (no transparency)."""
+    import pymupdf
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 300, 100), False)
+    pix.clear_with(255)
+    for x in range(20, 280):
+        y = 50 + int(25 * __import__("math").sin(x / 15))
+        for dy in range(-2, 3):
+            pix.set_pixel(x, y + dy, (10, 20, 80))
+    pix.save(str(path))
+    return path
+
+
+def test_insert_signature_image(engine, tmp_path):
+    import pymupdf
+    _, doc_id = _open_copy(engine, tmp_path)
+    sig = _signature_png(tmp_path / "signature.png")
+    # A box 200 x 200 points near the bottom left (viewer coordinates: y goes up).
+    r = engine.call("images.insert", doc_id=doc_id, page=1, rect=[60, 100, 260, 300], path=str(sig), clear_white=True)
+    res = r["result"]
+    assert res["can_undo"] and res["unsaved"]
+    x0, y0, x1, y1 = res["pdf_rect"]
+    # The picture keeps its 3:1 shape and is centred in the box.
+    assert abs((x1 - x0) - 200) < 0.5 and abs((y1 - y0) - 200 / 3) < 0.5
+    assert abs((y0 + y1) / 2 - 200) < 0.5
+    out = tmp_path / "signed.pdf"
+    engine.call("document.save", doc_id=doc_id, path=str(out))
+    doc = pymupdf.open(out)
+    infos = doc[1].get_image_info(xrefs=True)
+    assert len(infos) == 1
+    smask = doc.xref_get_key(infos[0]["xref"], "SMask")
+    assert smask[0] == "xref", "white paper should be see-through"
+    mask = pymupdf.Pixmap(doc, int(smask[1].split()[0]))
+    solid = sum(1 for v in mask.samples if v == 255)
+    clear = sum(1 for v in mask.samples if v == 0)
+    assert solid > 500 and clear > 20000, (solid, clear)  # ink stays, paper goes
+    # Undo takes it away again.
+    assert engine.call("edit.undo", doc_id=doc_id)["result"]["can_undo"] is False
+
+
+def test_insert_image_refuses_bad_files(engine, tmp_path):
+    _, doc_id = _open_copy(engine, tmp_path)
+    fake = tmp_path / "notes.txt"
+    fake.write_text("hello")
+    r = engine.call("images.insert", doc_id=doc_id, page=0, rect=[0, 0, 100, 100], path=str(fake))
+    assert r["error"]["code"] == "bad_image"
+    broken = tmp_path / "broken.png"
+    broken.write_bytes(b"not really a png")
+    r = engine.call("images.insert", doc_id=doc_id, page=0, rect=[0, 0, 100, 100], path=str(broken))
+    assert r["error"]["code"] == "bad_image"
+    assert engine.call("edit.state", doc_id=doc_id)["result"]["can_undo"] is False

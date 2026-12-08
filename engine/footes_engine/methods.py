@@ -11,7 +11,7 @@ import tempfile
 
 import pymupdf
 
-from footes_engine import __version__, editing, fonts, jobs, recent, settings
+from footes_engine import __version__, editing, fonts, images, jobs, recent, settings
 
 
 class EngineError(Exception):
@@ -596,6 +596,37 @@ def pages_insert_file(params: dict) -> dict:
     return _change(params.get("doc_id"), action)
 
 
+def images_insert(params: dict) -> dict:
+    """Put a picture (such as a signature) on a page, inside a box given in the viewer's PDF points
+    [x0, y0, x1, y1]. With clear_white, white paper around the picture becomes see-through."""
+    doc_id = params.get("doc_id")
+    doc = get_document(doc_id)
+    page = _page(doc, params)
+    box = params.get("rect")
+    if not (isinstance(box, list) and len(box) == 4 and all(isinstance(v, (int, float)) for v in box)):
+        raise EngineError("bad_request", "No place on the page was given for the picture.")
+    try:
+        path = images.check_path(params.get("path"))
+        png, w, h = images.load_picture(path, bool(params.get("clear_white")))
+    except ValueError as exc:
+        raise EngineError("bad_image", str(exc))
+    except Exception:
+        raise EngineError("bad_image", "That file couldn't be read as a picture.")
+    m = page.transformation_matrix
+    a = pymupdf.Point(box[0], box[1]) * m
+    b = pymupdf.Point(box[2], box[3]) * m
+    target = pymupdf.Rect(a, b).normalize()
+
+    def action(d):
+        try:
+            rect = images.place(d[page.number], target, png, w, h)
+        except ValueError as exc:
+            raise EngineError("bad_request", str(exc))
+        r = (rect * ~m).normalize()
+        return {"pdf_rect": [r.x0, r.y0, r.x1, r.y1]}
+    return _change(doc_id, action)
+
+
 def pages_extract(params: dict) -> dict:
     """Save the chosen pages as a new PDF. The open document is not changed."""
     doc = get_document(params.get("doc_id"))
@@ -680,6 +711,7 @@ METHODS = {
     "pages.insert_blank": pages_insert_blank,
     "pages.insert_file": pages_insert_file,
     "pages.extract": pages_extract,
+    "images.insert": images_insert,
     "settings.get": settings_get,
     "settings.set": settings_set,
     "recent.list": recent_list,

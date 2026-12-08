@@ -159,3 +159,10 @@ button.link { border: 0; background: transparent; color: #1f5fa8; padding: 2px 4
 .line-editor-bar { display: flex; align-items: center; gap: 6px; margin-top: 4px; padding: 4px 6px; background: #fff; border: 1px solid #c9cdd3; border-radius: 4px; box-shadow: 0 2px 8px rgba(0,0,0,0.2); font-size: 12px; color: #1f2328; }
 .line-editor-bar .muted { margin-right: auto; }
 .line-editor-bar button { padding: 2px 10px; }
+
+.viewer-scroll.placing .textLayer, .viewer-scroll.placing .annotationLayer { pointer-events: none; }
+.viewer-scroll.placing .page { cursor: crosshair; }
+.place-hint { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.place-hint label { white-space: nowrap; }
+.place-hint button { padding: 2px 10px; }
+.image-band { position: absolute; z-index: 4; border: 2px dashed #174a7c; background: rgba(23, 74, 124, 0.08); color: #174a7c; font-size: 12px; overflow: hidden; pointer-events: none; padding: 2px 4px; box-sizing: border-box; }
