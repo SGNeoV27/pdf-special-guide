@@ -26,7 +26,7 @@ def _footer(page):
 
 
 @pytest.mark.parametrize("name,added", [("lorem-4-pages.pdf", 0), ("lorem-2-pages.pdf", 1), ("financial-report.pdf", 1)])
-def test_long_insert_cascades(name, added):
+def test_long_insert_cascades(name, added, tmp_path):
     doc = pymupdf.open(CORPUS / name)
     pages_before = doc.page_count
     last_words = doc[-1].get_text().split()[-30:-5]
@@ -54,7 +54,7 @@ def test_long_insert_cascades(name, added):
         for line in editing._all_lines(page):
             y0, y1 = line["bbox"][1], line["bbox"][3]
             assert not (y0 < ft - 1 and y1 > ft + 1), (page.number, editing._line_text(line))
-    doc.save(f"/tmp/cascade-{name}")
+    doc.save(tmp_path / f"cascade-{name}")  # the result must also save cleanly
     doc.close()
 
 
