@@ -242,3 +242,74 @@ def test_settings(engine, tmp_path):
     assert engine.call("settings.set", values={"nonsense": 1})["error"]["code"] == "bad_request"
     (tmp_path / "data" / "settings.json").write_text("{ broken")
     assert engine.call("settings.get")["result"]["theme"] == "system"  # damaged file: defaults
+
+
+def _wait_job(engine, job_id, timeout=300):
+    import time
+
+    seen = []
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        st = engine.call("job.status", job_id=job_id)["result"]
+        seen.append(st["progress"])
+        if st["state"] != "running":
+            return st, seen
+        time.sleep(0.3)
+    raise AssertionError("job did not finish")
+
+
+def test_convert_to_word(engine, tmp_path):
+    import zipfile
+
+    assert "pdf2docx" in engine.call("convert.options")["result"]["methods"]
+    doc_id = engine.call("document.open", path=str(CORPUS / "financial-report.pdf"))["result"]["doc_id"]
+    out = tmp_path / "report.docx"
+    start = engine.call("convert.start", doc_id=doc_id, path=str(out))["result"]
+    assert start["state"] == "running" and start["scanned"] is False
+    st, seen = _wait_job(engine, start["job_id"])
+    assert st["state"] == "done", st
+    assert st["result"]["path"] == str(out)
+    with zipfile.ZipFile(out) as z:
+        xml = z.read("word/document.xml").decode()
+    assert "Financial Performance Report" in xml and "<w:tbl>" in xml
+    assert max(seen) == 1.0
+    assert not [p for p in tmp_path.iterdir() if p.name.startswith(".~")]
+    assert not list((tmp_path / "data" / "view").iterdir())  # the viewer copy is cleaned up
+
+
+def test_convert_refuses_to_overwrite(engine, tmp_path):
+    doc_id = engine.call("document.open", path=str(CORPUS / "lorem-2-pages.pdf"))["result"]["doc_id"]
+    out = tmp_path / "x.docx"
+    out.write_bytes(b"mine")
+    assert engine.call("convert.start", doc_id=doc_id, path=str(out))["error"]["code"] == "exists"
+    assert out.read_bytes() == b"mine"
+
+
+def test_convert_protected_file(engine, tmp_path):
+    doc_id = engine.call("document.open", path=str(CORPUS / "protected.pdf"),
+                         password="open-sesame")["result"]["doc_id"]
+    out = tmp_path / "p.docx"
+    st, _ = _wait_job(engine, engine.call("convert.start", doc_id=doc_id, path=str(out))["result"]["job_id"])
+    assert st["state"] == "done", st
+    assert out.stat().st_size > 0
+
+
+def test_convert_cancel(engine, tmp_path):
+    doc_id = engine.call("document.open", path=str(CORPUS / "large-160-pages.pdf"))["result"]["doc_id"]
+    out = tmp_path / "big.docx"
+    job = engine.call("convert.start", doc_id=doc_id, path=str(out))["result"]["job_id"]
+    import time
+
+    time.sleep(2)  # let it get going
+    st = engine.call("job.cancel", job_id=job)["result"]
+    assert st["state"] == "cancelled"
+    time.sleep(1)
+    assert not out.exists()
+    assert not [p for p in tmp_path.iterdir() if p.name.startswith(".~")]
+
+
+def test_scanned_file_is_flagged(engine, tmp_path):
+    doc_id = engine.call("document.open", path=str(CORPUS / "scanned.pdf"))["result"]["doc_id"]
+    r = engine.call("convert.start", doc_id=doc_id, path=str(tmp_path / "s.docx"))["result"]
+    assert r["scanned"] is True
+    engine.call("job.cancel", job_id=r["job_id"])

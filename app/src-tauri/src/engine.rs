@@ -47,9 +47,10 @@ impl Engine {
     pub fn start(app: &AppHandle) -> Result<Self, Box<dyn std::error::Error>> {
         let data_dir = app.path().app_data_dir()?;
         std::fs::create_dir_all(&data_dir)?;
+        let program = engine_program(app)?;
         let (rx, child) = app
             .shell()
-            .sidecar("engine")?
+            .command(program)
             .args(["--data-dir".as_ref(), data_dir.as_os_str()])
             .spawn()?;
         let pending: Pending = Arc::new(Mutex::new(HashMap::new()));
@@ -112,6 +113,16 @@ impl Engine {
             let _ = child.kill();
         }
     }
+}
+
+/// The engine ships as a folder of files next to the app (see engine/build_sidecar.py).
+fn engine_program(app: &AppHandle) -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
+    let name = if cfg!(windows) { "engine.exe" } else { "engine" };
+    let path = app.path().resource_dir()?.join("engine").join(name);
+    if !path.is_file() {
+        return Err(format!("The document engine is missing: {}", path.display()).into());
+    }
+    Ok(path)
 }
 
 async fn read_events(

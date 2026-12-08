@@ -1,6 +1,8 @@
-"""Build the engine into one executable that Tauri ships beside the app.
+"""Build the engine into a folder that the installer ships beside the app.
 
-Tauri looks for app/src-tauri/binaries/engine-<target triple>[.exe].
+Output: app/src-tauri/engine-dist/  (engine[.exe] plus its libraries).
+A folder starts much faster than a single-file build, which would unpack
+itself on every start (and the engine starts again for each conversion).
 Run from the repo root:  python engine/build_sidecar.py
 """
 
@@ -13,31 +15,23 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 ENGINE = ROOT / "engine"
-OUT = ROOT / "app" / "src-tauri" / "binaries"
-
-
-def target_triple() -> str:
-    out = subprocess.run(["rustc", "-vV"], capture_output=True, text=True, check=True).stdout
-    for line in out.splitlines():
-        if line.startswith("host:"):
-            return line.split(":", 1)[1].strip()
-    raise RuntimeError("Could not read the Rust host target from rustc -vV")
+OUT = ROOT / "app" / "src-tauri" / "engine-dist"
 
 
 def main() -> int:
     build = ENGINE / "build"
     subprocess.run(
-        [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onefile",
+        [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onedir",
          "--name", "engine", "--paths", str(ENGINE),
          "--distpath", str(build / "dist"), "--workpath", str(build / "work"),
          "--specpath", str(build), str(ENGINE / "footes_engine" / "__main__.py")],
         check=True,
     )
+    if OUT.exists():
+        shutil.rmtree(OUT)
+    shutil.copytree(build / "dist" / "engine", OUT)
     exe = ".exe" if sys.platform == "win32" else ""
-    OUT.mkdir(parents=True, exist_ok=True)
-    dest = OUT / f"engine-{target_triple()}{exe}"
-    shutil.copy2(build / "dist" / f"engine{exe}", dest)
-    print(f"Engine built: {dest}")
+    print(f"Engine built: {OUT / ('engine' + exe)}")
     return 0
 
 

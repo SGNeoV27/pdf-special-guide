@@ -32,9 +32,6 @@
     "copyright": "Released under the GNU AGPL-3.0",
     "category": "Productivity",
     "shortDescription": "Edit, convert and organise PDF files",
-    "externalBin": [
-      "binaries/engine"
-    ],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -46,6 +43,9 @@
       "nsis": {
         "installMode": "currentUser"
       }
+    },
+    "resources": {
+      "engine-dist/": "engine/"
     }
   }
 }

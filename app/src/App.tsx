@@ -18,9 +18,11 @@ import {
 import { Menu, Menubar } from "./Menubar";
 import { AboutDialog, PropertiesDialog, ShortcutsDialog } from "./Dialogs";
 import { sendViewerCommand } from "./viewerCommands";
+import { ConvertDialog } from "./ConvertDialog";
+import { ConvertMethod, convertOptions } from "./engine";
 
 type Theme = "system" | "light" | "dark";
-type DialogName = "about" | "shortcuts" | "properties" | null;
+type DialogName = "about" | "shortcuts" | "properties" | "convert" | null;
 
 function applyTheme(theme: Theme) {
   const dark = theme === "dark" || (theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
@@ -43,6 +45,7 @@ export default function App() {
   const [message, setMessage] = useState<string | null>(null);
   const [theme, setTheme] = useState<Theme>("system");
   const [dialog, setDialog] = useState<DialogName>(null);
+  const [convertMethods, setConvertMethods] = useState<ConvertMethod[]>(["pdf2docx"]);
 
   // Follow the chosen theme, and Windows' own setting when "system" is chosen.
   useEffect(() => {
@@ -76,6 +79,7 @@ export default function App() {
       .then((version) => {
         setEngine({ kind: "ready", version });
         refreshRecent();
+        convertOptions().then(setConvertMethods).catch(() => undefined);
         request<{ theme: Theme }>("settings.get").then((st) => setTheme(st.theme)).catch(() => undefined);
       })
       .catch((e: Error) => setEngine({ kind: "failed", message: e.message }));
@@ -242,6 +246,7 @@ export default function App() {
       items: [
         { label: "Open…", shortcut: "Ctrl+O", disabled: !ready, run: () => void pickFiles() },
         { label: "Save As…", shortcut: "Ctrl+Shift+S", disabled: !viewing, run: () => activeTab && void saveAs(activeTab) },
+        { label: "Convert to Word…", disabled: !viewing, run: () => setDialog("convert") },
         "separator",
         { label: "Close tab", shortcut: "Ctrl+W", disabled: !activeTab, run: () => activeTab && void close(activeTab) },
         {
@@ -306,6 +311,10 @@ export default function App() {
       ],
     },
     {
+      label: "Tools",
+      items: [{ label: "Convert to Word…", disabled: !viewing, run: () => setDialog("convert") }],
+    },
+    {
       label: "Security",
       items: [{ label: "Security details…", disabled: !viewing, run: () => setDialog("properties") }],
     },
@@ -340,6 +349,9 @@ export default function App() {
           title="Save a copy under a new name (Ctrl+Shift+S)"
         >
           Save As…
+        </button>
+        <button onClick={() => setDialog("convert")} disabled={!viewing} title="Make an editable Word file from this PDF">
+          Convert to Word…
         </button>
       </header>
 
@@ -396,6 +408,9 @@ export default function App() {
       {dragging && <div className="drop-overlay">Drop PDF files to open them</div>}
       {dialog === "about" && (
         <AboutDialog version={engine.kind === "ready" ? engine.version : null} onClose={() => setDialog(null)} />
+      )}
+      {dialog === "convert" && activeTab?.info?.doc_id && (
+        <ConvertDialog tab={activeTab} methods={convertMethods} onClose={() => setDialog(null)} />
       )}
       {dialog === "shortcuts" && <ShortcutsDialog onClose={() => setDialog(null)} />}
       {dialog === "properties" && activeTab?.info && (

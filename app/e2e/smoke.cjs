@@ -21,10 +21,14 @@ const pdfPath = process.argv[2];
           if (args.method === 'version') return { engine: '0.1.0', pymupdf: 'x', python: 'y', mupdf: 'z', platform: 'mock' };
           if (args.method === 'recent.list') return { files: [{path:'/x/Report.pdf',name:'Report.pdf',page_count:3,opened_at:1,exists:true}] };
           if (args.method === 'settings.get') return { theme: 'system' };
+          if (args.method === 'convert.options') return { methods: ['pdf2docx', 'word'] };
+          if (args.method === 'convert.start') { window.__p = 0; return { job_id: 'job1', state: 'running', progress: 0, message: 'Starting', result: {}, error: null }; }
+          if (args.method === 'job.status') { window.__p = Math.min(1, window.__p + 0.25); return window.__p < 1 ? { job_id: 'job1', state: 'running', progress: window.__p, message: 'Reading page 1 of 2', result: {}, error: null } : { job_id: 'job1', state: 'done', progress: 1, message: 'Finished', result: { path: '/x/Report.docx', fonts_changed: { Helvetica: 'Liberation Sans' } }, error: null }; }
           if (args.method === 'document.open') return { path, name: path.split('/').pop(), size_bytes: bytes.length, encrypted: false, needs_password: false, page_count: 2, doc_id: 'doc1', can_modify: true };
           return {};
         }
         if (cmd === 'startup_files') return [path];
+        if (cmd === 'plugin:dialog|save') return '/x/Report.docx';
         if (cmd === 'document_bytes') return bytes.buffer.slice(0);
         if (cmd === 'plugin:event|listen') return 1;
         return null;
@@ -58,6 +62,16 @@ const pdfPath = process.argv[2];
     await page.waitForTimeout(800);
     await page.screenshot({ path: '/tmp/e2e/two.png' });
     console.log('theme', await page.evaluate(() => document.documentElement.dataset.theme));
+  }
+  if (process.argv[4] === 'convert') {
+    await page.click('button:has-text("Convert to Word")');
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: '/tmp/e2e/convert1.png' });
+    await page.click('button:has-text("Choose where to save")');
+    await page.waitForTimeout(700);
+    await page.screenshot({ path: '/tmp/e2e/convert2.png' });
+    await page.waitForTimeout(2000);
+    await page.screenshot({ path: '/tmp/e2e/convert3.png' });
   }
   if (process.argv[3]) { await page.fill('input[type=search]', process.argv[3]); await page.waitForTimeout(1500); await page.screenshot({ path: '/tmp/e2e/search.png' }); console.log(await page.textContent('.match-count')); }
   await browser.close();

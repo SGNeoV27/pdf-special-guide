@@ -16,7 +16,7 @@ import os
 import sys
 import traceback
 
-from footes_engine import __version__, recent
+from footes_engine import __version__, jobs, recent
 from footes_engine.methods import METHODS, EngineError
 
 
@@ -61,6 +61,15 @@ def _send(obj: dict) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["--worker"]:
+        # The same program, started again to run one long job.
+        if argv[1:2] == ["convert"]:
+            from footes_engine.convert import run_worker
+
+            return run_worker(argv[2:])
+        sys.stderr.write(f"Unknown worker: {argv[1:2]}\n")
+        return 2
     parser = argparse.ArgumentParser(prog="engine")
     parser.add_argument("--data-dir", help="Folder for the engine's own files (recent list)")
     args = parser.parse_args(argv)
@@ -80,4 +89,5 @@ def main(argv: list[str] | None = None) -> int:
             _send(reply)
             if (reply.get("result") or {}).get("stopping"):
                 break
+    jobs.cancel_all()
     return 0

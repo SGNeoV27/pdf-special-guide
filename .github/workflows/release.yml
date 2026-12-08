@@ -28,6 +28,7 @@ jobs:
           pip install -r engine/requirements-dev.txt
           python -m pytest engine/tests -q
           python engine/build_sidecar.py
+          python engine/smoke_packaged.py app/src-tauri/engine-dist/engine.exe
 
       - uses: actions/setup-node@v4
         with:

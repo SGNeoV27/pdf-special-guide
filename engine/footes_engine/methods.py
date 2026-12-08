@@ -11,7 +11,7 @@ import tempfile
 
 import pymupdf
 
-from footes_engine import __version__, recent, settings
+from footes_engine import __version__, jobs, recent, settings
 
 
 class EngineError(Exception):
@@ -81,6 +81,7 @@ def _load(path, password) -> tuple[pymupdf.Document, dict]:
                 producer=meta.get("producer") or "",
                 can_modify=bool(doc.permissions & pymupdf.PDF_PERM_MODIFY),
                 repaired=bool(doc.is_repaired),
+                scanned=_is_scanned(doc),
             )
         return doc, info
     except BaseException:
@@ -253,6 +254,67 @@ def _remove_quietly(path: str) -> None:
         pass
 
 
+def convert_options(params: dict) -> dict:
+    """Which converters this PC can use."""
+    from footes_engine.convert import word_available
+
+    return {"methods": ["pdf2docx"] + (["word"] if word_available() else [])}
+
+
+def _is_scanned(doc: pymupdf.Document) -> bool:
+    """True when no page has real text (pictures of pages only)."""
+    sample = range(min(doc.page_count, 10))
+    return not any(doc[i].get_text("text").strip() for i in sample)
+
+
+def convert_start(params: dict) -> dict:
+    """Start converting an open document to Word. Returns at once with a job id."""
+    doc_id = params.get("doc_id")
+    doc = get_document(doc_id)
+    method = params.get("method", "pdf2docx")
+    if method not in convert_options({})["methods"]:
+        raise EngineError("bad_request", "That conversion method is not available on this PC.")
+    out = params.get("path")
+    if not out or not isinstance(out, str):
+        raise EngineError("bad_request", "No output file was given.")
+    out = os.path.abspath(out)
+    if not out.lower().endswith(".docx"):
+        out += ".docx"
+    if not os.path.isdir(os.path.dirname(out)):
+        raise EngineError("not_found", f"The folder does not exist: {os.path.dirname(out)}")
+    if os.path.exists(out) and not params.get("overwrite"):
+        raise EngineError("exists", f"{os.path.basename(out)} already exists.")
+    scanned = _is_scanned(doc)
+    # The worker reads the document as it is now (with any edits), from a protected copy.
+    snap = document_snapshot({"doc_id": doc_id})["path"]
+
+    def cleanup():
+        # The viewer copy always goes; a half-written Word file goes if the job didn't finish.
+        _remove_quietly(snap)
+        folder, stem = os.path.dirname(out), os.path.splitext(os.path.basename(out))[0]
+        for name in os.listdir(folder):
+            if name.startswith(f".~{stem}.") and name.endswith(".docx.tmp"):
+                _remove_quietly(os.path.join(folder, name))
+
+    job = jobs.start("convert", [snap, out, method], _passwords.get(doc_id, ""), cleanup)
+    return {**job.status(), "scanned": scanned}
+
+
+def job_status(params: dict) -> dict:
+    job = jobs.get(params.get("job_id"))
+    if job is None:
+        raise EngineError("not_found", "That job is not known.")
+    return job.status()
+
+
+def job_cancel(params: dict) -> dict:
+    job = jobs.get(params.get("job_id"))
+    if job is None:
+        raise EngineError("not_found", "That job is not known.")
+    job.cancel()
+    return job.status()
+
+
 def settings_get(params: dict) -> dict:
     return settings.load()
 
@@ -286,6 +348,10 @@ METHODS = {
     "document.close": document_close,
     "document.snapshot": document_snapshot,
     "document.save": document_save,
+    "convert.options": convert_options,
+    "convert.start": convert_start,
+    "job.status": job_status,
+    "job.cancel": job_cancel,
     "settings.get": settings_get,
     "settings.set": settings_set,
     "recent.list": recent_list,

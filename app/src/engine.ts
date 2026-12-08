@@ -22,6 +22,8 @@ export interface DocumentInfo {
   producer?: string;
   can_modify?: boolean;
   repaired?: boolean;
+  /** No real text on the pages: pictures of pages only. */
+  scanned?: boolean;
   /** Set when the engine is holding the document open. */
   doc_id?: string;
 }
@@ -72,4 +74,26 @@ export function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} bytes`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export type ConvertMethod = "pdf2docx" | "word";
+
+export interface JobStatus {
+  job_id: string;
+  state: "running" | "done" | "failed" | "cancelled";
+  progress: number;
+  message: string;
+  result: { path?: string; fonts_changed?: Record<string, string> };
+  error: string | null;
+}
+
+export const convertOptions = () => request<{ methods: ConvertMethod[] }>("convert.options").then((r) => r.methods);
+export const startConvert = (docId: string, path: string, method: ConvertMethod) =>
+  request<JobStatus>("convert.start", { doc_id: docId, path, method, overwrite: true });
+export const jobStatus = (jobId: string) => request<JobStatus>("job.status", { job_id: jobId });
+export const cancelJob = (jobId: string) => request<JobStatus>("job.cancel", { job_id: jobId });
+
+/** "C:\\x\\Report.pdf" -> "C:\\x\\Report.docx" */
+export function docxName(pdfPath: string): string {
+  return pdfPath.replace(/\.pdf$/i, "") + ".docx";
 }

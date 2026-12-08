@@ -22,8 +22,11 @@ jobs:
       - name: Test the engine
         run: python -m pytest engine/tests -v
 
-      - name: Build the engine into one program
+      - name: Build the engine into its folder
         run: python engine/build_sidecar.py
+
+      - name: Check the packaged engine converts a PDF
+        run: python engine/smoke_packaged.py app/src-tauri/engine-dist/engine.exe
 
       - uses: actions/setup-node@v4
         with:

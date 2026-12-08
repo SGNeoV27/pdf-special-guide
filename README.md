@@ -40,7 +40,7 @@ Build it yourself (needs Python 3.12, Node 22 and Rust):
 
 ```
 pip install -r engine/requirements-dev.txt
-python engine/build_sidecar.py        # packs the engine into app/src-tauri/binaries/
+python engine/build_sidecar.py        # packs the engine into app/src-tauri/engine-dist/
 cd app && npm ci && npx tauri build   # installer in app/src-tauri/target/release/bundle/nsis/
 ```
 

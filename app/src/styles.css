@@ -128,3 +128,11 @@ button.link { border: 0; background: transparent; color: #1f5fa8; padding: 2px 4
 :root[data-theme="dark"] .menu-sep { background: #464b52; }
 :root[data-theme="dark"] .shortcuts kbd { background: #33373c; border-color: #4a4f57; }
 :root[data-theme="dark"] .viewer-toolbar select option { background: #2a2d31; }
+.dialog.convert { width: 480px; }
+.dialog-actions { gap: 8px; }
+.choices { border: 1px solid #d8dbe0; border-radius: 6px; padding: 8px 12px; margin: 12px 0 0; }
+.choices legend { font-weight: 600; padding: 0 4px; }
+.choices label { display: flex; gap: 8px; align-items: flex-start; padding: 6px 0; cursor: pointer; }
+.choices small { opacity: 0.75; }
+.dialog progress { width: 100%; height: 14px; }
+:root[data-theme="dark"] .choices { border-color: #464b52; }

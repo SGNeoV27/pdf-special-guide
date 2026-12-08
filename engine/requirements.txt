@@ -1,2 +1,4 @@
 # Runtime dependencies of the document engine (all AGPL-3.0 compatible).
 pymupdf>=1.26
+pdf2docx>=0.5.8        # MIT; PDF to Word
+pywin32>=306; sys_platform == "win32"   # PSF; optional "Convert with Microsoft Word"

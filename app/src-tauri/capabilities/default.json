@@ -27,6 +27,18 @@
           "url": "mailto:*"
         }
       ]
-    }
+    },
+    {
+      "identifier": "opener:allow-open-path",
+      "allow": [
+        {
+          "path": "**/*.docx"
+        },
+        {
+          "path": "**/*.DOCX"
+        }
+      ]
+    },
+    "opener:allow-reveal-item-in-dir"
   ]
 }
