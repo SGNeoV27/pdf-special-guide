@@ -11,7 +11,7 @@ import tempfile
 
 import pymupdf
 
-from footes_engine import __version__, jobs, recent, settings
+from footes_engine import __version__, editing, fonts, jobs, recent, settings
 
 
 class EngineError(Exception):
@@ -105,6 +105,13 @@ _passwords: dict[str, str] = {}
 # Where each document came from, and how that file looked when opened, so a
 # save can tell if another program changed it in the meantime.
 _sources: dict[str, dict] = {}
+# Edit history: document bytes before each change, for undo and redo.
+_undo: dict[str, list[bytes]] = {}
+_redo: dict[str, list[bytes]] = {}
+# Changes since the document was opened (0 = untouched) and since it was last saved.
+_version: dict[str, int] = {}
+_saved_version: dict[str, int] = {}
+UNDO_LIMIT = 30
 _next_doc = 0
 
 
@@ -128,7 +135,8 @@ def document_open(params: dict) -> dict:
 
 def document_close(params: dict) -> dict:
     _passwords.pop(params.get("doc_id"), None)
-    _sources.pop(params.get("doc_id"), None)
+    for store in (_sources, _undo, _redo, _version, _saved_version):
+        store.pop(params.get("doc_id"), None)
     doc = _open_docs.pop(params.get("doc_id"), None)
     if doc is not None:
         doc.close()
@@ -212,7 +220,7 @@ def document_save(params: dict) -> dict:
     password = _passwords.get(doc_id)
     fd, tmp = tempfile.mkstemp(prefix=".~", suffix=".pdf.tmp", dir=folder)
     os.close(fd)
-    unchanged_source = (not doc.is_dirty and source.get("path")
+    unchanged_source = (_version.get(doc_id, 0) == 0 and source.get("path")
                         and _stamp(source["path"]) == source.get("stamp"))
     try:
         if unchanged_source:
@@ -243,6 +251,7 @@ def document_save(params: dict) -> dict:
         raise EngineError("cannot_write", f"The file could not be saved ({exc}).")
 
     _sources[doc_id] = {"path": target, "stamp": _stamp(target)}
+    _saved_version[doc_id] = _version.get(doc_id, 0)
     recent.add(target, os.path.basename(target), doc.page_count)
     return {"path": target, "name": os.path.basename(target), "size_bytes": os.path.getsize(target)}
 
@@ -315,6 +324,113 @@ def job_cancel(params: dict) -> dict:
     return job.status()
 
 
+# ---------------------------------------------------------------- editing
+
+def _page(doc: pymupdf.Document, params: dict) -> pymupdf.Page:
+    n = params.get("page")
+    if not isinstance(n, int) or not 0 <= n < doc.page_count:
+        raise EngineError("bad_request", "No such page.")
+    return doc[n]
+
+
+def _edit_state(doc_id: str) -> dict:
+    doc = _open_docs[doc_id]
+    return {
+        "can_undo": bool(_undo.get(doc_id)),
+        "can_redo": bool(_redo.get(doc_id)),
+        "unsaved": _version.get(doc_id, 0) != _saved_version.get(doc_id, 0),
+        "page_count": doc.page_count,
+    }
+
+
+def _reopen(doc_id: str, data: bytes) -> None:
+    doc = pymupdf.open(stream=data, filetype="pdf")
+    if doc.needs_pass and _passwords.get(doc_id):
+        doc.authenticate(_passwords[doc_id])
+    _open_docs[doc_id].close()
+    _open_docs[doc_id] = doc
+
+
+def edit_line_at(params: dict) -> dict:
+    """The text line under a point the user clicked. The point is in PDF units as
+    the viewer reports them (origin bottom-left); the reply gives the line's box the same way."""
+    doc_id = params.get("doc_id")
+    doc = get_document(doc_id)
+    page = _page(doc, params)
+    reason = editing.check_can_edit(doc)
+    if reason:
+        raise EngineError("cannot_edit", reason)
+    if not editing.has_text_layer(page):
+        raise EngineError("no_text", "This page is a picture (for example a scan), so it has no text to edit.")
+    m = page.transformation_matrix
+    point = pymupdf.Point(float(params.get("x", 0)), float(params.get("y", 0))) * m
+    line = editing.line_at(page, point)
+    if line is None:
+        return {"found": False}
+    box = pymupdf.Rect(line["bbox"])
+    pdf_box = (box * ~m).normalize()
+    span = line["spans"][0]
+    return {
+        "found": True,
+        "text": editing._line_text(line),
+        "bbox": list(box),
+        "pdf_rect": [pdf_box.x0, pdf_box.y0, pdf_box.x1, pdf_box.y1],
+        "size": line["size"],
+        "font": fonts.real_name(span["font"], None),
+        "bold": bool(line["bold"]),
+        "color": "#%06x" % span["color"],
+    }
+
+
+def edit_replace_line(params: dict) -> dict:
+    doc_id = params.get("doc_id")
+    doc = get_document(doc_id)
+    page = _page(doc, params)
+    old, new = params.get("old"), params.get("new")
+    if not isinstance(old, str) or not isinstance(new, str):
+        raise EngineError("bad_request", "Old and new text are needed.")
+    before = doc.tobytes()
+    result = editing.replace_in_line(doc, page.number, params.get("bbox"), old, new)
+    if result.method == "none":
+        return {"status": "unchanged", **_edit_state(doc_id)}
+    if not result.applied:
+        _reopen(doc_id, before)  # leave no half-made change behind
+        return {"status": result.status, "warnings": result.warnings, **_edit_state(doc_id)}
+    history = _undo.setdefault(doc_id, [])
+    history.append(before)
+    del history[:-UNDO_LIMIT]
+    _redo[doc_id] = []
+    _version[doc_id] = _version.get(doc_id, 0) + 1
+    return {"status": result.status, "warnings": result.warnings, "fonts": result.fonts_used,
+            **_edit_state(doc_id)}
+
+
+def edit_undo(params: dict) -> dict:
+    doc_id = params.get("doc_id")
+    doc = get_document(doc_id)
+    if _undo.get(doc_id):
+        _redo.setdefault(doc_id, []).append(doc.tobytes())
+        _reopen(doc_id, _undo[doc_id].pop())
+        _version[doc_id] = _version.get(doc_id, 0) + 1
+    return _edit_state(doc_id)
+
+
+def edit_redo(params: dict) -> dict:
+    doc_id = params.get("doc_id")
+    doc = get_document(doc_id)
+    if _redo.get(doc_id):
+        _undo.setdefault(doc_id, []).append(doc.tobytes())
+        _reopen(doc_id, _redo[doc_id].pop())
+        _version[doc_id] = _version.get(doc_id, 0) + 1
+    return _edit_state(doc_id)
+
+
+def edit_state(params: dict) -> dict:
+    doc_id = params.get("doc_id")
+    get_document(doc_id)
+    return _edit_state(doc_id)
+
+
 def settings_get(params: dict) -> dict:
     return settings.load()
 
@@ -352,6 +468,11 @@ METHODS = {
     "convert.start": convert_start,
     "job.status": job_status,
     "job.cancel": job_cancel,
+    "edit.line_at": edit_line_at,
+    "edit.replace_line": edit_replace_line,
+    "edit.undo": edit_undo,
+    "edit.redo": edit_redo,
+    "edit.state": edit_state,
     "settings.get": settings_get,
     "settings.set": settings_set,
     "recent.list": recent_list,

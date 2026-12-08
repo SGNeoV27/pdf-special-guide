@@ -313,3 +313,81 @@ def test_scanned_file_is_flagged(engine, tmp_path):
     r = engine.call("convert.start", doc_id=doc_id, path=str(tmp_path / "s.docx"))["result"]
     assert r["scanned"] is True
     engine.call("job.cancel", job_id=r["job_id"])
+
+
+def _first_body_line(path):
+    """A body text line on page 1, as the viewer would report a click on it (PDF units)."""
+    import pymupdf
+
+    with pymupdf.open(path) as doc:
+        page = doc[0]
+        for b in page.get_text("dict")["blocks"]:
+            for l in b.get("lines", []):
+                text = "".join(s["text"] for s in l["spans"])
+                if text.startswith("Lorem ipsum dolor"):
+                    r = pymupdf.Rect(l["bbox"])
+                    p = pymupdf.Point((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2) * ~page.transformation_matrix
+                    return text, p
+    raise AssertionError("no body line")
+
+
+def test_edit_line_undo_redo_and_save(engine, tmp_path):
+    import pymupdf
+
+    path, doc_id = _open_copy(engine, tmp_path, source="lorem-2-pages.pdf")
+    text, p = _first_body_line(path)
+    line = engine.call("edit.line_at", doc_id=doc_id, page=0, x=p.x, y=p.y)["result"]
+    assert line["found"] and line["text"] == text
+    new = text.replace("Lorem ipsum", "Footes ipsum", 1)
+    r = engine.call("edit.replace_line", doc_id=doc_id, page=0, bbox=line["bbox"], old=text, new=new)["result"]
+    assert r["status"] in ("ok", "reflowed") and r["can_undo"] and r["unsaved"]
+
+    out = tmp_path / "edited.pdf"
+    engine.call("document.save", doc_id=doc_id, path=str(out))
+    with pymupdf.open(out) as d:
+        assert "Footes ipsum" in d[0].get_text()
+    assert engine.call("edit.state", doc_id=doc_id)["result"]["unsaved"] is False
+
+    u = engine.call("edit.undo", doc_id=doc_id)["result"]
+    assert u["can_redo"] and not u["can_undo"] and u["unsaved"]
+    snap = pathlib.Path(engine.call("document.snapshot", doc_id=doc_id)["result"]["path"])
+    with pymupdf.open(snap) as d:
+        assert "Footes ipsum" not in d[0].get_text()
+    engine.call("edit.redo", doc_id=doc_id)
+    snap = pathlib.Path(engine.call("document.snapshot", doc_id=doc_id)["result"]["path"])
+    with pymupdf.open(snap) as d:
+        assert "Footes ipsum" in d[0].get_text()
+
+
+def test_undone_document_is_not_saved_as_the_original_bytes(engine, tmp_path):
+    import pymupdf
+
+    path, doc_id = _open_copy(engine, tmp_path, source="lorem-2-pages.pdf")
+    text, p = _first_body_line(path)
+    line = engine.call("edit.line_at", doc_id=doc_id, page=0, x=p.x, y=p.y)["result"]
+    for word in ("First", "Second"):
+        cur = engine.call("edit.line_at", doc_id=doc_id, page=0, x=p.x, y=p.y)["result"]
+        engine.call("edit.replace_line", doc_id=doc_id, page=0, bbox=cur["bbox"], old=cur["text"],
+                    new=cur["text"].replace(cur["text"].split()[0], word, 1))
+    engine.call("edit.undo", doc_id=doc_id)  # back to "First", which is still a change
+    out = tmp_path / "out.pdf"
+    engine.call("document.save", doc_id=doc_id, path=str(out))
+    with pymupdf.open(out) as d:
+        assert "First ipsum" in d[0].get_text()
+    assert line["text"] == text
+
+
+def test_stale_line_is_refused(engine, tmp_path):
+    path, doc_id = _open_copy(engine, tmp_path, source="lorem-2-pages.pdf")
+    text, p = _first_body_line(path)
+    line = engine.call("edit.line_at", doc_id=doc_id, page=0, x=p.x, y=p.y)["result"]
+    r = engine.call("edit.replace_line", doc_id=doc_id, page=0, bbox=line["bbox"], old="something else",
+                    new="x")["result"]
+    assert r["status"] == "not_found" and r["can_undo"] is False
+
+
+def test_edit_refused_on_scans_and_locked_files(engine):
+    doc_id = engine.call("document.open", path=str(CORPUS / "scanned.pdf"))["result"]["doc_id"]
+    assert engine.call("edit.line_at", doc_id=doc_id, page=0, x=100, y=500)["error"]["code"] == "no_text"
+    doc_id = engine.call("document.open", path=str(CORPUS / "protected.pdf"), password="open-sesame")["result"]["doc_id"]
+    assert engine.call("edit.line_at", doc_id=doc_id, page=0, x=100, y=500)["error"]["code"] == "cannot_edit"
