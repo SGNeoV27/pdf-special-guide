@@ -11,3 +11,5 @@ word-export.pdf,images-headers,generated (generate_gap_samples.py),Embedded subs
 scanned.pdf,scanned,generated (generate_gap_samples.py),Image-only scan of financial-report.pdf; skewed and noisy; no text layer
 protected.pdf,protected,generated (generate_gap_samples.py),AES-256; open password open-sesame; owner password owner-secret; print/copy/edit disallowed
 large-160-pages.pdf,large,generated (generate_gap_samples.py),160 pages assembled from the lorem samples
+word-saveas-logo-table.pdf,images-headers,supplied by Neo,Word for Microsoft 365 Save As PDF; embedded Aptos subsets; image; ruled table
+word-printtopdf-logo-table.pdf,images-headers,supplied by Neo,Microsoft Print to PDF of the same document; font names lost (CIDFont+F1); image split into strips

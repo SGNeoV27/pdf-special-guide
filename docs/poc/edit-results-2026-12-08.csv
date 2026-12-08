@@ -1,0 +1,28 @@
+case,file,expected,status,pass,method,text_ok,outside_change,shift_pt,fonts,ms,warnings
+typo-same-length,lorem-4-pages.pdf,ok,ok,True,line,True,0.0,0.0,Helvetica (base14),12,
+word-longer-fits,lorem-4-pages.pdf,ok,ok,True,line,True,0.0,0.0,Helvetica (base14),7,
+sentence-insert-reflow,lorem-4-pages.pdf,reflowed,reflowed,True,paragraph,True,0.0,0.0,Helvetica (base14),44,
+sentence-delete,lorem-4-pages.pdf,reflowed,reflowed,True,paragraph,True,0.0,0.0,Helvetica (base14),41,Content below moved up 17.0 pt.
+heading-change,financial-report.pdf,ok,ok,True,line,True,0.0,0.0,Helvetica-Bold (base14),7,
+table-figure,financial-report.pdf,ok,ok,True,line,True,0.0,0.0,Helvetica (base14),6,
+kpi-bold-figure,financial-report.pdf,ok,ok,True,line,True,0.0,0.0,Helvetica-Bold (base14),6,
+column-heading,multi-column-newsletter.pdf,ok,ok,True,line,True,0.0,0.0,Helvetica-Bold (base14),6,
+column-paragraph-reflow,multi-column-newsletter.pdf,reflowed,reflowed,True,paragraph,True,0.0,0.0,Helvetica (base14),38,
+embedded-font-word-swap,word-export.pdf,reflowed,reflowed,True,paragraph,True,0.0,0.0,Carlito (system),99,
+embedded-font-typo,word-export.pdf,ok,ok,True,line,True,0.0,0.0,Carlito (system),19,
+embedded-bold-heading,word-export.pdf,ok,ok,True,line,True,0.0,0.0,Caladea (system),11,
+justified-reflow,word-export.pdf,reflowed,reflowed,True,paragraph,True,0.0,0.0,Carlito (system),69,
+paragraph-grow-push-down,lorem-4-pages.pdf,reflowed,reflowed,True,paragraph,True,0.0,0.0,Helvetica (base14),40,Content below moved down 34.0 pt.
+paragraph-grow-no-push,lorem-4-pages.pdf,overflow,overflow,True,paragraph,,,,,6,The paragraph now needs 5 lines instead of 3 and would overlap the content below.
+paragraph-page-full,lorem-4-pages.pdf,overflow,overflow,True,paragraph,,,,,31,The paragraph would run into the footer. Continuing onto the next page isn't supported yet.
+saveas-typo,word-saveas-logo-table.pdf,ok,ok,True,line,True,0.0,0.0,Aptos (embedded),9,
+saveas-grow-moves-image-table,word-saveas-logo-table.pdf,reflowed,reflowed,True,paragraph,True,0.0,0.0,Helvetica (fallback),63,Content below moved down 17.0 pt.
+saveas-delete-moves-up,word-saveas-logo-table.pdf,reflowed,reflowed,True,paragraph,True,0.0,0.0,Aptos (embedded),68,Content below moved up 17.0 pt.
+saveas-table-cell,word-saveas-logo-table.pdf,ok,ok,True,line,True,0.0,0.0,"Aptos,Bold (embedded)",8,
+printpdf-typo,word-printtopdf-logo-table.pdf,ok,ok,True,line,True,0.0,0.0,Aptos Regular (embedded),10,
+printpdf-grow-moves-image-table,word-printtopdf-logo-table.pdf,reflowed,reflowed,True,paragraph,True,0.0,0.0,Helvetica (fallback),71,Content below moved down 17.0 pt.
+printpdf-table-cell,word-printtopdf-logo-table.pdf,ok,ok,True,line,True,0.0,0.0,Aptos Bold (embedded),10,
+move-block,multi-column-newsletter.pdf,ok,ok,True,move,True,0.0,0.0,Helvetica-Bold (base14),6,The moved block overlaps other text.
+scanned-page,scanned.pdf,no_text_layer,no_text_layer,True,,,,,,0,"This page is an image (for example a scan), so it has no text to edit. Run OCR to add a text layer, or add new text on top."
+protected-user-pw,protected.pdf,permission_denied,permission_denied,True,,,,,,0,The document's permissions do not allow editing. The owner password is needed.
+protected-owner-pw,protected.pdf,ok,ok,True,line,True,0.0,0.0,Helvetica (base14),11,

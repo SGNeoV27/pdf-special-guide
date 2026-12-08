@@ -28,7 +28,7 @@ def find_soffice() -> str | None:
     return None
 
 
-def pdf2docx_convert(pdf: Path, out: Path) -> None:
+def pdf2docx_convert(pdf: Path, out: Path, font_matching: bool = True) -> None:
     from pdf2docx import Converter
 
     cv = Converter(str(pdf))
@@ -36,6 +36,10 @@ def pdf2docx_convert(pdf: Path, out: Path) -> None:
         cv.convert(str(out))
     finally:
         cv.close()
+    if font_matching:
+        from .fontmatch import match_fonts
+
+        match_fonts(out)
 
 
 def libreoffice_convert(pdf: Path, out: Path) -> None:

@@ -3,7 +3,7 @@
 Two experiments decide the rest of the architecture:
 
 1. **PDF to Word** (`poc/convert/`): compares converters on the test corpus and scores how closely each Word file matches its source. First results: [docs/poc/pdf-to-word-findings.md](../docs/poc/pdf-to-word-findings.md).
-2. **Direct text editing** (`poc/edit/`): change, insert and delete existing text with PyMuPDF and measure whether fonts, spacing and surrounding layout survive. (Coming next.)
+2. **Direct text editing** (`poc/edit/`): change, insert and delete existing text, re-wrap paragraphs and move the content below. First results: [docs/poc/text-editing-findings.md](../docs/poc/text-editing-findings.md). Run with `python -m poc.edit.run_edit_tests`.
 
 ## Setup on Windows
 
