@@ -5,7 +5,7 @@
 
 ## Context
 
-The brief requires free and open-source components only. The strongest free candidates for the two critical features, direct editing of existing PDF text and PDF to Word conversion, are PyMuPDF (MuPDF) and pdf2docx, which builds on it. Both are licensed under AGPL-3.0. Distributing an application that includes them requires the whole application to be released under AGPL-3.0. The alternative, MuPDF's commercial licence, is paid and therefore ruled out.
+The brief requires free and open-source components only. The strongest free candidates for the two critical features, direct editing of existing PDF text and PDF to Word conversion, are PyMuPDF (MuPDF) and pdf2docx, which builds on it. PyMuPDF is licensed under AGPL-3.0 (pdf2docx itself is MIT but requires PyMuPDF). Distributing an application that includes PyMuPDF requires the whole application to be released under AGPL-3.0. The alternative, MuPDF's commercial licence, is paid and therefore ruled out.
 
 ## Decision
 

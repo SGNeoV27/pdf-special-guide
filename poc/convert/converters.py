@@ -2,7 +2,7 @@
 
 Each converter takes an input PDF path and an output .docx path and raises on failure.
 All are free and AGPL-compatible:
-  pdf2docx      AGPL-3.0 (built on PyMuPDF)
+  pdf2docx      MIT (built on PyMuPDF, AGPL-3.0)
   libreoffice   MPL-2.0, run as a separate program
   ocr+pdf2docx  OCRmyPDF (MPL-2.0) + Tesseract (Apache-2.0) + Ghostscript (AGPL-3.0), then pdf2docx
 """

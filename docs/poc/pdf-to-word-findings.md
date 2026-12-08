@@ -10,7 +10,7 @@
 
 | Candidate | What it does | Licence |
 |---|---|---|
-| pdf2docx | Rebuilds Word paragraphs, tables, images and links from PDF layout | AGPL-3.0 |
+| pdf2docx | Rebuilds Word paragraphs, tables, images and links from PDF layout | MIT (requires PyMuPDF, AGPL-3.0) |
 | libreoffice | LibreOffice's PDF import, saved as .docx | MPL-2.0 (separate program) |
 | ocr+pdf2docx | OCRmyPDF/Tesseract text layer, then pdf2docx | MPL-2.0 / Apache-2.0 / AGPL-3.0 |
 | ocr-rebuild+pdf2docx | As above, but OCR text is redrawn as real text before pdf2docx | same |
