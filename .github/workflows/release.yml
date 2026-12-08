@@ -73,4 +73,10 @@ jobs:
 
           SHA-256 of the installer: $hash
           "@
-          gh release create $tag $installer.FullName --draft --prerelease --title "Footes PDF Editor $tag (unsigned test build)" --notes $notes
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            # The release already exists (for example a draft made by hand and then published): refresh its installer.
+            gh release upload $tag $installer.FullName --clobber
+          } else {
+            gh release create $tag $installer.FullName --draft --prerelease --title "Footes PDF Editor $tag (unsigned test build)" --notes $notes
+          }
