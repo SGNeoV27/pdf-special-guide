@@ -54,3 +54,18 @@ export function closeTab(state: TabsState, key: string): TabsState {
   }
   return { tabs, active };
 }
+
+/** Point a tab at a new file after Save As, keeping its place in the bar. */
+export function moveTab(state: TabsState, key: string, newPath: string): TabsState {
+  const newKey = tabKey(newPath);
+  // If the new file was also open in another tab, that tab now shows a replaced file: close it.
+  const tabs = state.tabs
+    .filter((t) => t.key === key || t.key !== newKey)
+    .map((t) => (t.key === key ? { ...t, key: newKey, path: newPath, name: fileName(newPath) } : t));
+  return { tabs, active: state.active === key ? newKey : state.active };
+}
+
+/** A suggested name for Save As: "Report (copy).pdf" beside the original. */
+export function copyName(path: string): string {
+  return path.replace(/(\.pdf)?$/i, " (copy).pdf");
+}

@@ -160,3 +160,74 @@ def test_snapshot_of_protected_file_stays_protected(engine):
         assert doc.page_count >= 1
         assert not doc.permissions & pymupdf.PDF_PERM_MODIFY
     snap.unlink()
+
+
+def _open_copy(engine, tmp_path, name="orig.pdf", source="lorem-4-pages.pdf"):
+    path = tmp_path / name
+    path.write_bytes((CORPUS / source).read_bytes())
+    return path, engine.call("document.open", path=str(path))["result"]["doc_id"]
+
+
+def test_save_as_new_file(engine, tmp_path):
+    import pymupdf
+
+    orig, doc_id = _open_copy(engine, tmp_path)
+    before = orig.read_bytes()
+    r = engine.call("document.save", doc_id=doc_id, path=str(tmp_path / "copy"))["result"]
+    assert r["name"] == "copy.pdf"
+    with pymupdf.open(tmp_path / "copy.pdf") as doc:
+        assert doc.page_count == 4
+    assert orig.read_bytes() == before  # the original is untouched
+    assert not [p for p in tmp_path.iterdir() if p.name.startswith(".~")]  # no temp files left
+
+
+def test_save_never_overwrites_without_permission(engine, tmp_path):
+    orig, doc_id = _open_copy(engine, tmp_path)
+    other = tmp_path / "other.pdf"
+    other.write_bytes(b"keep me")
+    assert engine.call("document.save", doc_id=doc_id, path=str(other))["error"]["code"] == "exists"
+    assert other.read_bytes() == b"keep me"
+    assert engine.call("document.save", doc_id=doc_id, path=str(orig))["error"]["code"] == "exists"
+    assert "result" in engine.call("document.save", doc_id=doc_id, path=str(other), overwrite=True)
+
+
+def test_save_refuses_if_original_changed_elsewhere(engine, tmp_path):
+    import os, time
+
+    orig, doc_id = _open_copy(engine, tmp_path)
+    time.sleep(0.05)
+    orig.write_bytes(orig.read_bytes() + b"\n% changed by another program\n")
+    os.utime(orig, None)
+    r = engine.call("document.save", doc_id=doc_id, path=str(orig), overwrite=True)
+    assert r["error"]["code"] == "changed_on_disk"
+    assert orig.read_bytes().endswith(b"% changed by another program\n")
+
+
+def test_save_over_original_when_agreed(engine, tmp_path):
+    orig, doc_id = _open_copy(engine, tmp_path)
+    assert "result" in engine.call("document.save", doc_id=doc_id, path=str(orig), overwrite=True)
+    # A second save to the same place is fine: the engine knows the file is its own now.
+    assert "result" in engine.call("document.save", doc_id=doc_id, path=str(orig), overwrite=True)
+
+
+def test_saved_protected_file_stays_protected(engine, tmp_path):
+    import pymupdf
+
+    r = engine.call("document.open", path=str(CORPUS / "protected.pdf"), password="open-sesame")["result"]
+    out = tmp_path / "copy.pdf"
+    assert "result" in engine.call("document.save", doc_id=r["doc_id"], path=str(out))
+    with pymupdf.open(out) as doc:
+        assert doc.needs_pass and doc.authenticate("open-sesame")
+
+
+def test_save_to_missing_folder(engine, tmp_path):
+    _, doc_id = _open_copy(engine, tmp_path)
+    r = engine.call("document.save", doc_id=doc_id, path=str(tmp_path / "nope" / "x.pdf"))
+    assert r["error"]["code"] == "not_found"
+
+
+def test_unchanged_copy_is_byte_for_byte(engine, tmp_path):
+    r = engine.call("document.open", path=str(CORPUS / "protected.pdf"), password="open-sesame")["result"]
+    out = tmp_path / "copy.pdf"
+    engine.call("document.save", doc_id=r["doc_id"], path=str(out))
+    assert out.read_bytes() == (CORPUS / "protected.pdf").read_bytes()

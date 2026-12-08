@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { open } from "@tauri-apps/plugin-dialog";
+import { ask, message as showMessage, open, save } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -10,9 +10,10 @@ import {
   engineVersion,
   openDocument,
   recentFiles,
+  saveDocument,
   removeRecent,
 } from "./engine";
-import { Tab, TabsState, addTab, closeTab, emptyTabs, tabKey, updateTab } from "./tabs";
+import { Tab, TabsState, addTab, closeTab, copyName, emptyTabs, moveTab, tabKey, updateTab } from "./tabs";
 import { DocumentPanel } from "./DocumentPanel";
 import { StartPage } from "./StartPage";
 
@@ -26,6 +27,13 @@ export default function App() {
   const [tabs, setTabs] = useState<TabsState>(emptyTabs);
   const [recent, setRecent] = useState<RecentFile[]>([]);
   const [dragging, setDragging] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!message) return;
+    const timer = setTimeout(() => setMessage(null), 6000);
+    return () => clearTimeout(timer);
+  }, [message]);
   // The latest tabs, for callbacks that outlive a render (drag and drop).
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
@@ -96,6 +104,44 @@ export default function App() {
     if (picked) openPaths(Array.isArray(picked) ? picked : [picked]);
   }
 
+  /**
+   * Save As: the user picks a name. Windows asks before replacing another file;
+   * replacing the file this document came from is asked here as well.
+   */
+  async function saveAs(tab: Tab) {
+    const docId = tab.info?.doc_id;
+    if (!docId) return;
+    const target = await save({
+      defaultPath: copyName(tab.path),
+      filters: [{ name: "PDF files", extensions: ["pdf"] }],
+    });
+    if (!target) return;
+    try {
+      let saved;
+      try {
+        saved = await saveDocument(docId, target);
+      } catch (e) {
+        if ((e as { code?: string }).code !== "exists") throw e;
+        if (tabKey(target) === tab.key || tabKey(target + ".pdf") === tab.key) {
+          const replace = await ask(`Replace the original file ${tab.name}?`, {
+            title: "Replace original",
+            kind: "warning",
+            okLabel: "Replace",
+            cancelLabel: "Cancel",
+          });
+          if (!replace) return;
+        }
+        saved = await saveDocument(docId, target, true);
+      }
+      setTabs((s) => moveTab(s, tab.key, saved.path));
+      setMessage(`Saved as ${saved.name}`);
+      refreshRecent();
+    } catch (e) {
+      setMessage(null);
+      await showMessage((e as Error).message, { title: "Not saved", kind: "error" });
+    }
+  }
+
   async function close(tab: Tab) {
     setTabs((s) => closeTab(s, tab.key));
     if (tab.info?.doc_id) await closeDocument(tab.info.doc_id).catch(() => undefined);
@@ -128,7 +174,11 @@ export default function App() {
       if (!e.ctrlKey) return;
       const s = tabsRef.current;
       const key = e.key.toLowerCase();
-      if (key === "o") {
+      if (key === "s" && e.shiftKey && s.active) {
+        e.preventDefault();
+        const tab = s.tabs.find((t) => t.key === s.active);
+        if (tab) void saveAs(tab);
+      } else if (key === "o") {
         e.preventDefault();
         void pickFiles();
       } else if (key === "w" && s.active) {
@@ -155,6 +205,13 @@ export default function App() {
         <span className="brand">Footes PDF Editor</span>
         <button onClick={pickFiles} disabled={!ready} title="Open (Ctrl+O)">
           Open…
+        </button>
+        <button
+          onClick={() => activeTab && saveAs(activeTab)}
+          disabled={!activeTab?.info?.doc_id}
+          title="Save a copy under a new name (Ctrl+Shift+S)"
+        >
+          Save As…
         </button>
       </header>
 
@@ -212,6 +269,7 @@ export default function App() {
 
       <footer className="status">
         {engine.kind === "starting" && "Starting document engine…"}
+        {engine.kind === "ready" && message && <span className="status-message">{message} · </span>}
         {engine.kind === "ready" &&
           (activeTab?.info?.page_count
             ? `${activeTab.info.page_count} pages`

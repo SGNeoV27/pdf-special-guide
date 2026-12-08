@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import platform
 import secrets
+import shutil
 import sys
 import tempfile
 
@@ -100,6 +101,9 @@ _open_docs: dict[str, pymupdf.Document] = {}
 # Passwords of protected documents, kept in memory only so that copies written
 # for the viewer stay protected. Never written to disk or logged.
 _passwords: dict[str, str] = {}
+# Where each document came from, and how that file looked when opened, so a
+# save can tell if another program changed it in the meantime.
+_sources: dict[str, dict] = {}
 _next_doc = 0
 
 
@@ -115,6 +119,7 @@ def document_open(params: dict) -> dict:
     _open_docs[doc_id] = doc
     if info["encrypted"] and params.get("password"):
         _passwords[doc_id] = params["password"]
+    _sources[doc_id] = {"path": info["path"], "stamp": _stamp(info["path"])}
     info["doc_id"] = doc_id
     recent.add(info["path"], info["name"], info.get("page_count"))
     return info
@@ -122,6 +127,7 @@ def document_open(params: dict) -> dict:
 
 def document_close(params: dict) -> dict:
     _passwords.pop(params.get("doc_id"), None)
+    _sources.pop(params.get("doc_id"), None)
     doc = _open_docs.pop(params.get("doc_id"), None)
     if doc is not None:
         doc.close()
@@ -159,6 +165,94 @@ def document_snapshot(params: dict) -> dict:
     return {"path": path}
 
 
+def _stamp(path: str):
+    try:
+        st = os.stat(path)
+        return (st.st_size, st.st_mtime_ns)
+    except OSError:
+        return None
+
+
+def _same_file(a: str, b: str) -> bool:
+    return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+
+def document_save(params: dict) -> dict:
+    """Save the document to a path, safely.
+
+    The new file is written next to the target under a temporary name, checked
+    by opening it again, and only then moved into place, so a failure part-way
+    never leaves a broken or half-written file. An existing file is replaced
+    only when the interface says the user agreed (overwrite=True), and the
+    original is not replaced if another program changed it since it was opened.
+    """
+    doc_id = params.get("doc_id")
+    doc = get_document(doc_id)
+    target = params.get("path")
+    if not target or not isinstance(target, str):
+        raise EngineError("bad_request", "No file path was given.")
+    target = os.path.abspath(target)
+    if not target.lower().endswith(".pdf"):
+        target += ".pdf"
+    folder = os.path.dirname(target)
+    if not os.path.isdir(folder):
+        raise EngineError("not_found", f"The folder does not exist: {folder}")
+    if os.path.exists(target) and not params.get("overwrite"):
+        raise EngineError("exists", f"{os.path.basename(target)} already exists.")
+
+    source = _sources.get(doc_id, {})
+    if source.get("path") and _same_file(target, source["path"]):
+        if _stamp(target) not in (None, source.get("stamp")):
+            raise EngineError(
+                "changed_on_disk",
+                "The original file was changed by another program after it was opened here. "
+                "Save under a new name instead so neither version is lost.")
+
+    password = _passwords.get(doc_id)
+    fd, tmp = tempfile.mkstemp(prefix=".~", suffix=".pdf.tmp", dir=folder)
+    os.close(fd)
+    unchanged_source = (not doc.is_dirty and source.get("path")
+                        and _stamp(source["path"]) == source.get("stamp"))
+    try:
+        if unchanged_source:
+            # Nothing was changed: copy the original byte for byte, so every
+            # detail (including its security settings) is kept exactly.
+            shutil.copyfile(source["path"], tmp)
+        elif password:
+            # Keep a protected file protected: the same password opens the copy.
+            doc.save(tmp, garbage=1, deflate=True, encryption=pymupdf.PDF_ENCRYPT_AES_256,
+                     user_pw=password, owner_pw=secrets.token_urlsafe(24), permissions=doc.permissions)
+        else:
+            doc.save(tmp, garbage=1, deflate=True)
+        with pymupdf.open(tmp) as check:
+            if check.needs_pass and password:
+                check.authenticate(password)
+            if check.page_count != doc.page_count:
+                raise EngineError("save_check_failed", "The saved copy did not check out, so nothing was replaced.")
+        os.replace(tmp, target)
+    except EngineError:
+        _remove_quietly(tmp)
+        raise
+    except PermissionError:
+        _remove_quietly(tmp)
+        raise EngineError("cannot_write", f"{os.path.basename(target)} could not be saved. "
+                          "It may be open in another program, or the folder is read-only.")
+    except Exception as exc:
+        _remove_quietly(tmp)
+        raise EngineError("cannot_write", f"The file could not be saved ({exc}).")
+
+    _sources[doc_id] = {"path": target, "stamp": _stamp(target)}
+    recent.add(target, os.path.basename(target), doc.page_count)
+    return {"path": target, "name": os.path.basename(target), "size_bytes": os.path.getsize(target)}
+
+
+def _remove_quietly(path: str) -> None:
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
 def recent_list(params: dict) -> dict:
     return {"files": recent.list_files(int(params.get("limit", 15)))}
 
@@ -180,6 +274,7 @@ METHODS = {
     "document.open": document_open,
     "document.close": document_close,
     "document.snapshot": document_snapshot,
+    "document.save": document_save,
     "recent.list": recent_list,
     "recent.remove": recent_remove,
     "recent.clear": recent_clear,

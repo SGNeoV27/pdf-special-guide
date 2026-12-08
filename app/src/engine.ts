@@ -61,6 +61,9 @@ export const openDocument = (path: string, password?: string) =>
 
 export const closeDocument = (docId: string) => request<{ closed: boolean }>("document.close", { doc_id: docId });
 
+export const saveDocument = (docId: string, path: string, overwrite = false) =>
+  request<{ path: string; name: string; size_bytes: number }>("document.save", { doc_id: docId, path, overwrite });
+
 export const recentFiles = () => request<{ files: RecentFile[] }>("recent.list").then((r) => r.files);
 export const removeRecent = (path: string) => request("recent.remove", { path });
 export const clearRecent = () => request("recent.clear");

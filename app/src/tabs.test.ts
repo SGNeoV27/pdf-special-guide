@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addTab, closeTab, emptyTabs, fileName, updateTab } from "./tabs";
+import { addTab, closeTab, copyName, emptyTabs, fileName, moveTab, updateTab } from "./tabs";
 
 describe("tabs", () => {
   it("opens a tab per file and switches to a file already open", () => {
@@ -39,5 +39,26 @@ describe("tabs", () => {
   it("takes the file name from either kind of path", () => {
     expect(fileName("C:\\x\\y\\Report.pdf")).toBe("Report.pdf");
     expect(fileName("/home/x/Report.pdf")).toBe("Report.pdf");
+  });
+});
+
+describe("save as", () => {
+  it("moves the tab to the new file in place", () => {
+    let s = addTab(addTab(emptyTabs, "C:\\a.pdf"), "C:\\b.pdf");
+    s = moveTab(s, s.tabs[0].key, "D:\\New.pdf");
+    expect(s.tabs.map((t) => t.name)).toEqual(["New.pdf", "b.pdf"]);
+  });
+
+  it("closes another tab showing the file that was replaced", () => {
+    let s = addTab(addTab(emptyTabs, "C:\\a.pdf"), "C:\\b.pdf");
+    s = { ...s, active: s.tabs[0].key };
+    s = moveTab(s, s.tabs[0].key, "C:\\B.pdf");
+    expect(s.tabs.map((t) => t.name)).toEqual(["B.pdf"]);
+    expect(s.active).toBe(s.tabs[0].key);
+  });
+
+  it("suggests a copy name", () => {
+    expect(copyName("C:\\x\\Report.pdf")).toBe("C:\\x\\Report (copy).pdf");
+    expect(copyName("C:\\x\\Report.PDF")).toBe("C:\\x\\Report (copy).pdf");
   });
 });
