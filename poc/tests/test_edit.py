@@ -31,3 +31,34 @@ def test_second_edit_after_content_moved(tmp_path):
     doc.save(out)
     text = pymupdf.open(out)[0].get_text()
     assert "Larks" in text and "line longer so" in text
+
+
+def test_growing_paragraph_pushes_image_in_the_gap_below(tmp_path):
+    """A paragraph growing into empty space above an image must move the image, not overlap it."""
+    import pymupdf
+
+    from poc.edit.text_edit import replace_text
+
+    doc = pymupdf.open()
+    page = doc.new_page()
+    y = 100
+    for line in ("First line of a short paragraph that sits above a picture.",
+                 "Second line of the same paragraph, also fairly long text.",
+                 "Third and last line."):
+        page.insert_text((72, y), line, fontsize=11)
+        y += 14
+    image_rect = pymupdf.Rect(72, y + 6, 272, y + 106)  # only a small gap above the picture
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 40, 20), False)
+    pix.clear_with(120)
+    page.insert_image(image_rect, pixmap=pix)
+
+    result = replace_text(doc, 0, "Third and last line.",
+                          "Third line, now with a lot more words so that the paragraph needs two extra "
+                          "lines and would run into the picture below it if nothing moved down.")
+    assert result.status == "reflowed", result.warnings
+    page = doc[0]
+    new_image = pymupdf.Rect(page.get_image_info()[0]["bbox"])
+    text_bottom = max(l["bbox"][3] for b in page.get_text("dict")["blocks"] if b["type"] == 0
+                      for l in b["lines"])
+    assert new_image.y0 > image_rect.y0 + 10, "image should have moved down"
+    assert text_bottom <= new_image.y0 + 0.5, "text overlaps the image"

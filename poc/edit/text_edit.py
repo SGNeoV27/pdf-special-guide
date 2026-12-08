@@ -324,19 +324,17 @@ def _font_report(runs: list[Run]) -> list[str]:
 
 
 def _space_below(page: pymupdf.Page, block: dict) -> float:
-    """y of the nearest content below the block in the same column (text, image or drawing)."""
+    """y of the nearest content below the block in the same column: text, images, drawings
+    (table borders, shading, rules), or the footer."""
     x0, _, x1, y1 = block["bbox"]
-    limit = page.rect.height - 36
-    for other in page.get_text("dict", flags=TEXT_FLAGS)["blocks"]:
-        ox0, oy0, ox1, _ = other["bbox"]
-        if oy0 > y1 + 0.5 and ox0 < x1 and ox1 > x0:
-            limit = min(limit, oy0)
-    for d in page.get_drawings():
-        r = d["rect"]
-        if r.y0 > y1 + 0.5 and r.x0 < x1 and r.x1 > x0 and r.height < 3:  # rules and separators
+    limit = _footer_top(page)
+    rects = [pymupdf.Rect(b["bbox"]) for b in page.get_text("dict", flags=TEXT_FLAGS)["blocks"]]
+    rects += [pymupdf.Rect(i["bbox"]) for i in page.get_image_info()]
+    rects += [d["rect"] for d in page.get_drawings()]
+    for r in rects:
+        if r.y0 > y1 + 0.5 and r.x0 < x1 and r.x1 > x0:
             limit = min(limit, r.y0)
     return limit
-
 
 
 # ---------------------------------------------------------------- moving the rest of the page
