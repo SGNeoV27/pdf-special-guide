@@ -25,7 +25,8 @@ export type ViewerCommand =
   | "pages-insert-file"
   | "pages-extract"
   | "edit-mode"
-  | "insert-image";
+  | "insert-image"
+  | "move-image";
 
 const EVENT = "footes-viewer-command";
 

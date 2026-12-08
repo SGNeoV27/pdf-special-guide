@@ -22,7 +22,7 @@ import {
 } from "./engine";
 import { ask, message as showMessage, open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { LineEditor, LineTarget, useEditClicks } from "./LineEditor";
-import { ImagePlacer, Placing } from "./ImagePlacer";
+import { PicturePlacer, PictureTool } from "./ImagePlacer";
 
 type ViewMode = "continuous" | "single" | "two";
 type SidebarTab = "pages" | "bookmarks";
@@ -71,10 +71,10 @@ export function Viewer({ docId, password, active, revision, editBlocked, onEdite
   const [editNote, setEditNote] = useState<string | null>(null);
   const [selected, setSelected] = useState<number[]>([]);
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
-  const [placing, setPlacing] = useState<Placing | null>(null);
+  const [placing, setPlacing] = useState<PictureTool | null>(null);
   const [placeNote, setPlaceNote] = useState<string | null>(null);
 
-  /** Choose a picture, then wait for the user to put it on a page. */
+  /** Choose a picture, then let the user put it on a page. */
   async function startImage() {
     if (editBlocked) return;
     const path = await openDialog({
@@ -86,18 +86,16 @@ export function Viewer({ docId, password, active, revision, editBlocked, onEdite
     setEditMode(false);
     setTarget(null);
     setPlaceNote(null);
-    setPlacing({ path, name: path.split(/[\\/]/).pop() ?? "Picture", clearWhite: placing?.clearWhite ?? true });
+    setPlacing({ mode: "insert", path, name: path.split(/[\\/]/).pop() ?? "Picture" });
   }
 
-  // Esc stops placing a picture.
-  useEffect(() => {
-    if (!placing) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setPlacing(null);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [placing]);
+  function startMove() {
+    if (editBlocked) return;
+    setEditMode(false);
+    setTarget(null);
+    setPlaceNote(null);
+    setPlacing({ mode: "move" });
+  }
 
   useEditClicks({
     enabled: editMode && !editBlocked,
@@ -421,6 +419,8 @@ export function Viewer({ docId, password, active, revision, editBlocked, onEdite
           return;
         case "insert-image":
           return void startImage();
+        case "move-image":
+          return startMove();
       }
       if (!canChangePages) return;
       switch (cmd) {
@@ -482,12 +482,20 @@ export function Viewer({ docId, password, active, revision, editBlocked, onEdite
           ✎ Edit text
         </button>
         <button
-          className={placing ? "on" : ""}
-          onClick={() => (placing ? setPlacing(null) : void startImage())}
+          className={placing?.mode === "insert" ? "on" : ""}
+          onClick={() => (placing?.mode === "insert" ? setPlacing(null) : void startImage())}
           disabled={!!editBlocked}
           title={editBlocked ?? "Insert a picture, such as a signature"}
         >
           ✍ Insert image
+        </button>
+        <button
+          className={placing?.mode === "move" ? "on" : ""}
+          onClick={() => (placing?.mode === "move" ? setPlacing(null) : startMove())}
+          disabled={!!editBlocked}
+          title={editBlocked ?? "Move or resize a picture on the page"}
+        >
+          ⤡ Move image
         </button>
         <span className="sep" />
         <button onClick={() => goTo(page - 1)} disabled={page <= 1} title="Previous page">
@@ -653,20 +661,18 @@ export function Viewer({ docId, password, active, revision, editBlocked, onEdite
             </p>
           )}
           {placing && (
-            <div className="edit-hint place-hint">
-              <span>
-                {placeNote ?? `Drag a box on the page where "${placing.name}" should go, or click to place it. Esc cancels.`}
-              </span>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={placing.clearWhite}
-                  onChange={(e) => setPlacing({ ...placing, clearWhite: e.target.checked })}
-                />{" "}
-                Make white background see-through
-              </label>
-              <button onClick={() => setPlacing(null)}>Cancel</button>
-            </div>
+            <PicturePlacer
+              docId={docId}
+              tool={placing}
+              containerRef={containerRef}
+              parts={parts}
+              onDone={(state, note) => {
+                setPlacing(null);
+                setPlaceNote(note);
+                onEdited(state);
+              }}
+              onCancel={() => setPlacing(null)}
+            />
           )}
           {!placing && !editMode && placeNote && <p className="edit-hint" onClick={() => setPlaceNote(null)}>{placeNote}</p>}
           <div
@@ -675,20 +681,6 @@ export function Viewer({ docId, password, active, revision, editBlocked, onEdite
             tabIndex={0}
           >
             <div className="pdfViewer" ref={viewerRef} />
-            {placing && (
-              <ImagePlacer
-                docId={docId}
-                placing={placing}
-                containerRef={containerRef}
-                parts={parts}
-                onDone={(state, index) => {
-                  setPlacing(null);
-                  setPlaceNote(`Picture added to page ${index + 1}. Use Undo (Ctrl+Z) to take it away again.`);
-                  onEdited(state);
-                }}
-                onProblem={(m) => setPlaceNote(m)}
-              />
-            )}
             {target && (
               <LineEditor
                 docId={docId}

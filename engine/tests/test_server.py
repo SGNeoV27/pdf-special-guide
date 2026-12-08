@@ -508,3 +508,31 @@ def test_insert_image_refuses_bad_files(engine, tmp_path):
     r = engine.call("images.insert", doc_id=doc_id, page=0, rect=[0, 0, 100, 100], path=str(broken))
     assert r["error"]["code"] == "bad_image"
     assert engine.call("edit.state", doc_id=doc_id)["result"]["can_undo"] is False
+
+
+def test_move_and_resize_picture(engine, tmp_path):
+    import pymupdf
+    _, doc_id = _open_copy(engine, tmp_path)
+    sig = _signature_png(tmp_path / "signature.png")
+    prev = engine.call("images.preview", path=str(sig), clear_white=True)["result"]
+    assert prev["width"] == 300 and prev["height"] == 100 and prev["png_base64"]
+    # Placed with an exact box chosen by the user.
+    placed = engine.call("images.insert", doc_id=doc_id, page=0, rect=[100, 100, 250, 150], path=str(sig),
+                         clear_white=True, exact=True)["result"]
+    assert [round(v) for v in placed["pdf_rect"]] == [100, 100, 250, 150]
+    found = engine.call("images.at", doc_id=doc_id, page=0, x=175, y=125)["result"]
+    assert found["found"] and [round(v) for v in found["pdf_rect"]] == [100, 100, 250, 150]
+    assert engine.call("images.at", doc_id=doc_id, page=0, x=500, y=700)["result"]["found"] is False
+    moved = engine.call("images.move", doc_id=doc_id, page=0, x=175, y=125, rect=[300, 400, 500, 480])["result"]
+    assert [round(v) for v in moved["pdf_rect"]] == [300, 400, 500, 480]
+    out = tmp_path / "moved.pdf"
+    engine.call("document.save", doc_id=doc_id, path=str(out))
+    with pymupdf.open(out) as doc:
+        infos = [i for i in doc[0].get_image_info(xrefs=True) if i["bbox"][2] - i["bbox"][0] > 2]
+        assert len(infos) == 1
+        assert [round(v) for v in infos[0]["bbox"]] == [300, round(842 - 480), 500, round(842 - 400)]
+        assert doc.xref_get_key(infos[0]["xref"], "SMask")[0] == "xref"  # still see-through
+    # One undo puts it back where it was.
+    engine.call("edit.undo", doc_id=doc_id)
+    back = engine.call("images.at", doc_id=doc_id, page=0, x=175, y=125)["result"]
+    assert back["found"]

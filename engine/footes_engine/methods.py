@@ -596,34 +596,96 @@ def pages_insert_file(params: dict) -> dict:
     return _change(params.get("doc_id"), action)
 
 
-def images_insert(params: dict) -> dict:
-    """Put a picture (such as a signature) on a page, inside a box given in the viewer's PDF points
-    [x0, y0, x1, y1]. With clear_white, white paper around the picture becomes see-through."""
-    doc_id = params.get("doc_id")
-    doc = get_document(doc_id)
-    page = _page(doc, params)
-    box = params.get("rect")
+def _image_box(page, params, key="rect"):
+    box = params.get(key)
     if not (isinstance(box, list) and len(box) == 4 and all(isinstance(v, (int, float)) for v in box)):
         raise EngineError("bad_request", "No place on the page was given for the picture.")
+    m = page.transformation_matrix
+    return pymupdf.Rect(pymupdf.Point(box[0], box[1]) * m, pymupdf.Point(box[2], box[3]) * m).normalize()
+
+
+def _viewer_rect(page, rect) -> list:
+    r = (pymupdf.Rect(rect) * ~page.transformation_matrix).normalize()
+    return [r.x0, r.y0, r.x1, r.y1]
+
+
+def _read_picture(params) -> tuple[bytes, int, int]:
     try:
         path = images.check_path(params.get("path"))
-        png, w, h = images.load_picture(path, bool(params.get("clear_white")))
+        return images.load_picture(path, bool(params.get("clear_white")))
     except ValueError as exc:
         raise EngineError("bad_image", str(exc))
     except Exception:
         raise EngineError("bad_image", "That file couldn't be read as a picture.")
-    m = page.transformation_matrix
-    a = pymupdf.Point(box[0], box[1]) * m
-    b = pymupdf.Point(box[2], box[3]) * m
-    target = pymupdf.Rect(a, b).normalize()
+
+
+def images_preview(params: dict) -> dict:
+    """A small copy of a picture file to show while the user places it."""
+    png, w, h = _read_picture(params)
+    data, _, _ = images.preview(png)
+    return {"png_base64": data, "width": w, "height": h}
+
+
+def images_insert(params: dict) -> dict:
+    """Put a picture (such as a signature) on a page, inside a box given in the viewer's PDF points
+    [x0, y0, x1, y1]. With clear_white, white paper around the picture becomes see-through. With
+    exact, the picture fills the box (the user sized it); otherwise it keeps its shape, centred."""
+    doc_id = params.get("doc_id")
+    doc = get_document(doc_id)
+    page = _page(doc, params)
+    target = _image_box(page, params)
+    png, w, h = _read_picture(params)
 
     def action(d):
+        p = d[page.number]
         try:
-            rect = images.place(d[page.number], target, png, w, h)
+            rect = images.stretch(p, target, png) if params.get("exact") else images.place(p, target, png, w, h)
         except ValueError as exc:
             raise EngineError("bad_request", str(exc))
-        r = (rect * ~m).normalize()
-        return {"pdf_rect": [r.x0, r.y0, r.x1, r.y1]}
+        return {"pdf_rect": _viewer_rect(p, rect)}
+    return _change(doc_id, action)
+
+
+def _find_image(page, params):
+    point = pymupdf.Point(float(params.get("x", 0)), float(params.get("y", 0))) * page.transformation_matrix
+    return images.image_at(page, point)
+
+
+def images_at(params: dict) -> dict:
+    """The picture under a point (viewer PDF points), with a preview, so it can be moved."""
+    doc = get_document(params.get("doc_id"))
+    page = _page(doc, params)
+    info = _find_image(page, params)
+    if info is None:
+        return {"found": False}
+    try:
+        data, w, h = images.picture_bytes(doc, info)
+    except ValueError as exc:
+        return {"found": False, "reason": str(exc)}
+    preview, _, _ = images.preview(data)
+    return {"found": True, "pdf_rect": _viewer_rect(page, info["bbox"]), "png_base64": preview,
+            "width": w, "height": h}
+
+
+def images_move(params: dict) -> dict:
+    """Move or resize the picture under point (x, y) into the box `rect` (viewer PDF points)."""
+    doc_id = params.get("doc_id")
+    doc = get_document(doc_id)
+    page = _page(doc, params)
+    target = _image_box(page, params)
+
+    def action(d):
+        p = d[page.number]
+        info = _find_image(p, params)
+        if info is None:
+            raise EngineError("not_found", "The picture is no longer there. Click it again.")
+        try:
+            data, _, _ = images.picture_bytes(d, info)
+            images.remove(p, info)
+            rect = images.stretch(p, target, data)
+        except ValueError as exc:
+            raise EngineError("bad_request", str(exc))
+        return {"pdf_rect": _viewer_rect(p, rect)}
     return _change(doc_id, action)
 
 
@@ -712,6 +774,9 @@ METHODS = {
     "pages.insert_file": pages_insert_file,
     "pages.extract": pages_extract,
     "images.insert": images_insert,
+    "images.preview": images_preview,
+    "images.at": images_at,
+    "images.move": images_move,
     "settings.get": settings_get,
     "settings.set": settings_set,
     "recent.list": recent_list,

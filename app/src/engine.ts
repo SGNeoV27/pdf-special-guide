@@ -151,11 +151,28 @@ export const insertFilePages = (docId: string, path: string, at: number) =>
 export const extractPages = (docId: string, pages: number[], path: string) =>
   request<{ path: string; name: string; pages: number }>("pages.extract", { doc_id: docId, pages, path, overwrite: true });
 /** Put a picture (such as a signature) on a page inside a box in PDF points [x0, y0, x1, y1]. */
-export const insertImage = (docId: string, page: number, rect: number[], path: string, clearWhite: boolean) =>
+export const insertImage = (docId: string, page: number, rect: number[], path: string, clearWhite: boolean, exact = false) =>
   request<EditState & { pdf_rect: number[] }>("images.insert", {
     doc_id: docId,
     page,
     rect,
     path,
     clear_white: clearWhite,
+    exact,
   });
+export interface PicturePreview {
+  png_base64: string;
+  width: number;
+  height: number;
+}
+export const previewImage = (path: string, clearWhite: boolean) =>
+  request<PicturePreview>("images.preview", { path, clear_white: clearWhite });
+export const imageAt = (docId: string, page: number, x: number, y: number) =>
+  request<{ found: boolean; reason?: string; pdf_rect?: number[] } & Partial<PicturePreview>>("images.at", {
+    doc_id: docId,
+    page,
+    x,
+    y,
+  });
+export const moveImage = (docId: string, page: number, x: number, y: number, rect: number[]) =>
+  request<EditState & { pdf_rect: number[] }>("images.move", { doc_id: docId, page, x, y, rect });

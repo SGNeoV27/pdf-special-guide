@@ -373,6 +373,7 @@ export default function App() {
         "separator",
         view("Edit text", "edit-mode"),
         view("Insert image or signature…", "insert-image"),
+        view("Move or resize image", "move-image"),
       ],
     },
     {

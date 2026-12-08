@@ -59,3 +59,72 @@ def place(page: pymupdf.Page, box: pymupdf.Rect, png: bytes, width: int, height:
     rect = pymupdf.Rect(x0, y0, x0 + w, y0 + h)
     page.insert_image(rect, stream=png, keep_proportion=True, overlay=True)
     return rect
+
+
+PREVIEW_MAX = 800  # pixels on the longer side; enough to see the picture on screen
+
+
+def preview(png: bytes) -> tuple[str, int, int]:
+    """A small PNG (base64) of the picture for showing on screen while it is placed."""
+    import base64
+    pix = pymupdf.Pixmap(png)
+    w, h = pix.width, pix.height
+    shrink = 0
+    while max(pix.width, pix.height) >> shrink > PREVIEW_MAX:
+        shrink += 1
+    if shrink:
+        pix.shrink(shrink)
+    return base64.b64encode(pix.tobytes("png")).decode("ascii"), w, h
+
+
+def image_at(page: pymupdf.Page, point: pymupdf.Point) -> dict | None:
+    """The topmost picture on the page under a point (MuPDF coordinates), or None."""
+    found = None
+    for info in page.get_image_info(xrefs=True):
+        r = pymupdf.Rect(info["bbox"])
+        if r.contains(point) and r.width > 2 and r.height > 2:
+            found = info  # later entries are drawn on top
+    return found
+
+
+def picture_bytes(doc: pymupdf.Document, info: dict) -> tuple[bytes, int, int]:
+    """The picture as stored in the file, with its see-through mask if it has one."""
+    xref = info.get("xref") or 0
+    if xref <= 0:
+        raise ValueError("This picture is drawn in a way that can't be moved (it is part of the page's drawing).")
+    pix = pymupdf.Pixmap(doc, xref)
+    smask = doc.xref_get_key(xref, "SMask")
+    if smask[0] == "xref":
+        mask = pymupdf.Pixmap(doc, int(smask[1].split()[0]))
+        if pix.alpha:
+            pix = pymupdf.Pixmap(pix, 0)
+        if pix.colorspace is None or pix.colorspace.n not in (1, 3):
+            pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
+        pix = pymupdf.Pixmap(pix, mask)
+    elif pix.colorspace is None or pix.colorspace.n not in (1, 3):
+        pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
+    if not pix.alpha:
+        # Keep JPEG photos as JPEG (smaller), everything else as PNG.
+        raw = doc.extract_image(xref)
+        if raw and raw.get("ext") in ("jpeg", "jpg", "png"):
+            return raw["image"], pix.width, pix.height
+    return pix.tobytes("png"), pix.width, pix.height
+
+
+def remove(page: pymupdf.Page, info: dict) -> None:
+    """Take one picture off this page only (other pages that share it are not touched)."""
+    r = pymupdf.Rect(info["bbox"])
+    inner = pymupdf.Rect(r.x0 + r.width * 0.25, r.y0 + r.height * 0.25, r.x1 - r.width * 0.25, r.y1 - r.height * 0.25)
+    page.add_redact_annot(inner, fill=False, cross_out=False)
+    page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_REMOVE,
+                          graphics=pymupdf.PDF_REDACT_LINE_ART_NONE,
+                          text=pymupdf.PDF_REDACT_TEXT_NONE)
+
+
+def stretch(page: pymupdf.Page, box: pymupdf.Rect, data: bytes) -> pymupdf.Rect:
+    """Put the picture exactly into `box` (the user has already chosen its shape)."""
+    box = pymupdf.Rect(box).normalize()
+    if box.is_empty or box.width < 2 or box.height < 2 or not box.intersects(page.rect):
+        raise ValueError("The box for the picture is too small or off the page.")
+    page.insert_image(box, stream=data, keep_proportion=False, overlay=True)
+    return box
