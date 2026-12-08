@@ -1,1 +1,13 @@
 file,category,source,notes
+lorem-2-pages.pdf,text,supplied by Neo,Plain text; standard Helvetica (not embedded)
+lorem-4-pages.pdf,text,supplied by Neo,Plain text; standard Helvetica (not embedded)
+lorem-6-pages.pdf,text,supplied by Neo,Plain text; standard Helvetica (not embedded)
+lorem-8-pages.pdf,text,supplied by Neo,Plain text; standard Helvetica (not embedded)
+lorem-12-pages.pdf,text,supplied by Neo,Plain text; standard Helvetica (not embedded)
+financial-report.pdf,financial-tables,supplied by Neo,KPI cards and income statement table; fictional figures
+multi-column-newsletter.pdf,multi-column,supplied by Neo,Two-column newsletter layout with headings and lists
+fillable-form.pdf,form,supplied by Neo,24 fillable fields
+word-export.pdf,images-headers,generated (generate_gap_samples.py),Embedded subset fonts (Carlito/Caladea); logo in header; page numbers; table; bullets; hyperlink
+scanned.pdf,scanned,generated (generate_gap_samples.py),Image-only scan of financial-report.pdf; skewed and noisy; no text layer
+protected.pdf,protected,generated (generate_gap_samples.py),AES-256; open password open-sesame; owner password owner-secret; print/copy/edit disallowed
+large-160-pages.pdf,large,generated (generate_gap_samples.py),160 pages assembled from the lorem samples

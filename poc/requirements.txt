@@ -2,4 +2,5 @@
 pymupdf>=1.26        # AGPL-3.0: PDF parsing, rendering, text editing
 pdf2docx>=0.5.8      # AGPL-3.0 (via PyMuPDF): PDF to Word candidate
 python-docx>=1.1     # MIT: reading/inspecting generated Word files
+pillow>=10           # MIT-CMU (HPND): image handling for the corpus generator
 pytest>=8            # MIT: tests
