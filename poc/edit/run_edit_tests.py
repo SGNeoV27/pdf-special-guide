@@ -69,6 +69,12 @@ CASES = [
          "Proin id sem nec nulla consequat vulputate. " * 6, push=False, expect="overflow"),
     Case("paragraph-page-full", "lorem-4-pages.pdf", "replace", "Proin id sem nec nulla consequat vulputate.",
          "Proin id sem nec nulla consequat vulputate. " * 60, expect="overflow"),
+    Case("overflow-to-next-page", "lorem-2-pages.pdf", "replace", "Curabitur blandit tempus porttitor.",
+         "Curabitur blandit tempus porttitor. " + "Integer posuere erat a ante venenatis dapibus. " * 18,
+         expect="reflowed"),
+    Case("overflow-to-new-page", "lorem-2-pages.pdf", "replace", "Curabitur blandit tempus porttitor.",
+         "Curabitur blandit tempus porttitor. " + "Integer posuere erat a ante venenatis dapibus. " * 40,
+         expect="reflowed"),
     # Neo's Word documents (Save As PDF and Print to PDF of the same file)
     Case("saveas-typo", "word-saveas-logo-table.pdf", "replace", "dolore magna aliqua", "dolore magna aliqa"),
     Case("saveas-grow-moves-image-table", "word-saveas-logo-table.pdf", "replace", "sed quia consequuntur",
@@ -114,7 +120,8 @@ def run_case(case: Case) -> dict:
         doc.authenticate(case.password)
     page = doc[case.page]
     before = _render(page) if not doc.is_encrypted else None
-    before_text = _norm(page.get_text()) if not doc.is_encrypted else ""
+    before_text = _norm(" ".join(p.get_text() for p in doc)) if not doc.is_encrypted else ""
+    doc_pages = doc.page_count
     started = time.perf_counter()
     if case.kind == "move":
         result: EditResult = move_text_block(doc, case.page, case.old, *case.move)
@@ -131,7 +138,8 @@ def run_case(case: Case) -> dict:
                 saved.authenticate(case.password or "")
             spage = saved[case.page]
             after = _render(spage)
-            text = _norm(spage.get_text())
+            text = _norm(" ".join(p.get_text() for p in saved))
+            row["pages"] = f"{doc_pages}->{saved.page_count}"
             if case.kind == "replace":
                 # The old text may occur more than once on the page: exactly one occurrence must go.
                 new_ok = text.count(_norm(case.new)) == before_text.count(_norm(case.new)) + 1 \
@@ -180,7 +188,7 @@ def main() -> int:
                    "pass": False}
         print(row)
         rows.append(row)
-    fields = ["case", "file", "expected", "status", "pass", "method", "text_ok", "outside_change", "shift_pt",
+    fields = ["case", "file", "expected", "status", "pass", "method", "text_ok", "outside_change", "shift_pt", "pages",
               "fonts", "ms", "warnings"]
     with (OUT / "results.csv").open("w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")

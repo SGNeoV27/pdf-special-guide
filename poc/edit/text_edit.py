@@ -344,7 +344,8 @@ def _space_below(page: pymupdf.Page, block: dict) -> float:
 def _footer_top(page: pymupdf.Page) -> float:
     """Top of the footer zone (running footer / page number), which must never move."""
     h = page.rect.height
-    tops = [l["bbox"][1] for l in _all_lines(page) if l["bbox"][1] > h - 60]
+    tops = [l["bbox"][1] for l in _all_lines(page) if l["bbox"][1] > h * 0.92]
+    tops += [d["rect"].y0 for d in page.get_drawings() if d["rect"].y0 > h * 0.92]  # footer rules
     return min(tops) if tops else h - 36
 
 
@@ -357,44 +358,148 @@ def _objects_below(page: pymupdf.Page, para_bbox, footer: float) -> list[pymupdf
     return [r for r in rects if r.y0 >= y1 - 0.5 and r.y0 < footer - 0.5]
 
 
-def shift_content_below(page: pymupdf.Page, para_bbox, dy: float, dry_run: bool = False) -> str | None:
-    """Move everything between the paragraph and the footer up or down by `dy` points.
+def _header_bottom(page: pymupdf.Page) -> float:
+    """Bottom of the header zone (running header), which must never move."""
+    limit = page.rect.height * 0.08
+    bottoms = [l["bbox"][3] for l in _all_lines(page) if l["bbox"][3] < limit]
+    bottoms += [i["bbox"][3] for i in page.get_image_info() if i["bbox"][3] < limit]
+    bottoms += [d["rect"].y1 for d in page.get_drawings() if d["rect"].y1 < limit]  # header rules
+    return max(bottoms) if bottoms else 36
 
-    The region is copied exactly (glyphs, fonts, images and vector graphics untouched) from a
-    snapshot of the page, after the original objects in it are removed. Returns a reason if it
-    can't be done safely, else None. With dry_run, only checks (nothing on the page changes).
-    """
-    if abs(dy) < 0.01:
-        return None
+
+def _body_rects(page: pymupdf.Page) -> list[pymupdf.Rect]:
+    """Everything between header and footer: text lines, images and drawings."""
+    top, bottom = _header_bottom(page), _footer_top(page)
+    rects = [pymupdf.Rect(l["bbox"]) for l in _all_lines(page)]
+    rects += [pymupdf.Rect(i["bbox"]) for i in page.get_image_info()]
+    rects += [d["rect"] for d in page.get_drawings()]
+    return [r for r in rects if r.y0 > top + 0.5 and r.y0 < bottom - 0.5]
+
+
+def _union(rects: list[pymupdf.Rect]) -> pymupdf.Rect:
+    out = pymupdf.Rect(rects[0])
+    for r in rects[1:]:
+        out |= r
+    return out
+
+
+def _clear(page: pymupdf.Page, rect: pymupdf.Rect) -> None:
+    page.add_redact_annot(rect, fill=False, cross_out=False)
+    page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_REMOVE,
+                          graphics=pymupdf.PDF_REDACT_LINE_ART_REMOVE_IF_COVERED,
+                          text=pymupdf.PDF_REDACT_TEXT_REMOVE)
+
+
+def _copy_zone(dst: pymupdf.Page, src_doc: pymupdf.Document, clip: pymupdf.Rect, to_y: float) -> None:
+    dst.show_pdf_page(pymupdf.Rect(clip.x0, to_y, clip.x1, to_y + clip.height), src_doc, 0, clip=clip)
+
+
+@dataclass
+class ShiftPlan:
+    problem: str | None = None
+    note: str = ""
+    region: pymupdf.Rect | None = None   # content below the paragraph
+    cut: float | None = None             # content from here down goes to the next page
+    next_page_room: bool = False         # True: next page has space; False: insert a new page
+
+
+def _plan_shift(page: pymupdf.Page, para_bbox, dy: float) -> ShiftPlan:
     footer = _footer_top(page)
     objects = _objects_below(page, para_bbox, footer)
-    if not objects:
-        return None
-    region = pymupdf.Rect(objects[0])
-    for r in objects[1:]:
-        region |= r
-    region = pymupdf.Rect(min(region.x0, para_bbox[0]) - 1, para_bbox[3] + 0.25, max(region.x1, para_bbox[2]) + 1,
-                          region.y1 + 1)
-    if region.y1 + dy > footer - 2:
-        return ("There isn't room on this page to move the following content down. "
-                "Continuing onto the next page isn't supported yet.")
+    if not objects or abs(dy) < 0.01:
+        return ShiftPlan()
+    u = _union(objects)
+    region = pymupdf.Rect(min(u.x0, para_bbox[0]) - 1, para_bbox[3] + 0.25, max(u.x1, para_bbox[2]) + 1, u.y1 + 1)
     # Content that starts above the paragraph's bottom but reaches into the region (a background
     # image, a long vertical rule) can't be split cleanly.
     for info in page.get_image_info():
         r = pymupdf.Rect(info["bbox"])
         if r.intersects(region) and r.y0 < region.y0 - 0.5:
-            return "An image behind the paragraph extends into the content below; moving it isn't supported yet."
-    if dry_run:
-        return None
+            return ShiftPlan("An image behind the paragraph extends into the content below; moving it isn't supported yet.")
+    plan = ShiftPlan(region=region)
+    if region.y1 + dy <= footer - 2:
+        return plan
+    # Overflow: objects that no longer fit go to the next page. Objects are never split, so the cut
+    # is the top of the highest object that would cross the footer.
+    plan.cut = min(r.y0 for r in objects if r.y1 + dy > footer - 2) - 0.25
+    moving = pymupdf.Rect(region.x0, plan.cut, region.x1, region.y1)
+    body_top = _header_bottom(page) + 1
+    if moving.height > footer - 2 - body_top:
+        return ShiftPlan("The content that would move to the next page is taller than a page.")
+    doc = page.parent
+    if page.number + 1 < doc.page_count:
+        nxt = doc[page.number + 1]
+        body = _body_rects(nxt)
+        if not body:
+            plan.next_page_room = True
+        else:
+            nb = _union(body)
+            gap = 12.0
+            plan.next_page_room = nb.y1 + moving.height + gap <= _footer_top(nxt) - 2
+    return plan
+
+
+def shift_content_below(page: pymupdf.Page, para_bbox, dy: float, dry_run: bool = False) -> tuple[str | None, str]:
+    """Move everything between the paragraph and the footer up or down by `dy` points.
+
+    Content is copied exactly (glyphs, fonts, images and vector graphics untouched) from a snapshot
+    of the page, after the original objects are removed. When content would pass the footer, the
+    objects that don't fit move to the top of the next page: the next page's content moves down to
+    make room if it can, otherwise a new page is inserted (with the same header and footer).
+    Returns (problem, note): problem is a reason it can't be done (nothing changed), note describes
+    what was done. With dry_run, only checks.
+    """
+    plan = _plan_shift(page, para_bbox, dy)
+    if plan.problem or plan.region is None or dry_run:
+        return plan.problem, ""
+    doc = page.parent
     snapshot = pymupdf.open()
-    snapshot.insert_pdf(page.parent, from_page=page.number, to_page=page.number)
-    page.add_redact_annot(region, fill=False, cross_out=False)
-    page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_REMOVE,
-                          graphics=pymupdf.PDF_REDACT_LINE_ART_REMOVE_IF_COVERED,
-                          text=pymupdf.PDF_REDACT_TEXT_REMOVE)
-    page.show_pdf_page(region + (0, dy, 0, dy), snapshot, 0, clip=region)
+    snapshot.insert_pdf(doc, from_page=page.number, to_page=page.number)
+    region = plan.region
+    _clear(page, region)
+    if plan.cut is None:
+        page.show_pdf_page(region + (0, dy, 0, dy), snapshot, 0, clip=region)
+        snapshot.close()
+        return None, ""
+
+    staying = pymupdf.Rect(region.x0, region.y0, region.x1, plan.cut)
+    moving = pymupdf.Rect(region.x0, plan.cut, region.x1, region.y1)
+    if staying.height > 0.5:
+        page.show_pdf_page(staying + (0, dy, 0, dy), snapshot, 0, clip=staying)
+    if plan.next_page_room:
+        nxt = doc[page.number + 1]
+        top = _header_bottom(nxt) + 1
+        body = _body_rects(nxt)
+        if body:
+            first = min(r.y0 for r in body)
+            shift_content_below(nxt, (moving.x0, top - 1, moving.x1, first - 0.5), moving.height + 12)
+            to_y = first
+        else:
+            to_y = max(top, _body_top(page))
+        _copy_zone(nxt, snapshot, moving, to_y)
+        note = f"Content that no longer fitted moved to the top of page {page.number + 2}."
+    else:
+        # Work everything out first: inserting a page invalidates `page` (callers re-fetch it).
+        pno, width, height = page.number, page.rect.width, page.rect.height
+        header = pymupdf.Rect(0, 0, width, _header_bottom(page) + 1)
+        footer = pymupdf.Rect(0, _footer_top(page) - 1, width, height)
+        to_y = _body_top(page)
+        new = doc.new_page(pno + 1, width=width, height=height)
+        new.show_pdf_page(header, snapshot, 0, clip=header)
+        new.show_pdf_page(footer, snapshot, 0, clip=footer)
+        _copy_zone(new, snapshot, moving, to_y)
+        note = f"Content that no longer fitted moved to a new page {pno + 2}."
+        footer_text = snapshot[0].get_textbox(footer)
+        if any(ch.isdigit() for ch in footer_text):
+            note += " Its footer was copied, so any page number on it needs checking."
     snapshot.close()
-    return None
+    return None, note
+
+
+def _body_top(page: pymupdf.Page) -> float:
+    """Where body content starts on this page (used to place content on a new page)."""
+    body = _body_rects(page)
+    return min(r.y0 for r in body) if body else _header_bottom(page) + 1
 
 # ---------------------------------------------------------------- public operations
 
@@ -563,15 +668,20 @@ def _reflow_paragraph(page: pymupdf.Page, cache: FontCache, block: dict, edited_
         if dy > 0 and block["bbox"][3] + dy > _footer_top(page) - 2:
             return EditResult("overflow", "paragraph", region=region, warnings=[
                 "The paragraph would run into the footer. Continuing onto the next page isn't supported yet."])
-        problem = shift_content_below(page, block["bbox"], dy, dry_run=True)  # check before changing anything
+        problem, _ = shift_content_below(page, block["bbox"], dy, dry_run=True)  # check before changing anything
         if problem:
             return EditResult("overflow", "paragraph", region=region, warnings=[
                 f"The paragraph now needs {keep + len(wrapped)} lines instead of {len(lines)}. " + problem])
         # Remove the paragraph first, so content moving up can't be caught by its removal.
         _remove_glyphs(page, [pymupdf.Rect(l["bbox"]) for l in lines[keep:]])
         removed = True
-        shift_content_below(page, block["bbox"], dy)
+        doc, pno = page.parent, page.number
+        _, note = shift_content_below(page, block["bbox"], dy)
+        page = doc[pno]  # re-fetch: a page may have been inserted
+        cache.page = page
         warnings.append(f"Content below moved {'down' if dy > 0 else 'up'} {abs(dy):.1f} pt.")
+        if note:
+            warnings.append(note)
         region = region | pymupdf.Rect(region.x0, region.y1, region.x1, page.rect.height)
 
     if not removed:
