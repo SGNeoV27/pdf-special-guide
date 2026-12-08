@@ -421,8 +421,22 @@ def edit_replace_paragraph(params: dict) -> dict:
     if not isinstance(old, str) or not isinstance(new, str):
         raise EngineError("bad_request", "Old and new text are needed.")
     before = doc.tobytes()
-    result = editing.replace_paragraph(doc, page.number, params.get("bbox"), old, new)
+    result = _run_edit(doc_id, before, lambda: editing.replace_paragraph(doc, page.number, params.get("bbox"), old, new))
     return _finish_edit(doc_id, before, result)
+
+
+def _run_edit(doc_id: str, before: bytes, action):
+    """Run a text edit; if it fails part-way, put the document back exactly as it was."""
+    try:
+        return action()
+    except editing.CascadeError as exc:
+        _reopen(doc_id, before)
+        return editing.EditResult("overflow", "paragraph", warnings=[
+            f"The text no longer fits and the content below could not be carried on to the following pages ({exc}). "
+            "Nothing was changed."])
+    except Exception as exc:
+        _reopen(doc_id, before)
+        raise EngineError("edit_failed", f"The edit could not be made ({exc}). Nothing was changed.")
 
 
 def _finish_edit(doc_id: str, before: bytes, result) -> dict:
@@ -448,7 +462,7 @@ def edit_replace_line(params: dict) -> dict:
     if not isinstance(old, str) or not isinstance(new, str):
         raise EngineError("bad_request", "Old and new text are needed.")
     before = doc.tobytes()
-    result = editing.replace_in_line(doc, page.number, params.get("bbox"), old, new)
+    result = _run_edit(doc_id, before, lambda: editing.replace_in_line(doc, page.number, params.get("bbox"), old, new))
     if result.method == "none":
         return {"status": "unchanged", **_edit_state(doc_id)}
     if not result.applied:

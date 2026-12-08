@@ -15,7 +15,9 @@ character map (we switch to the same font installed on the PC, or a metric match
 
 from __future__ import annotations
 
+import re
 import statistics
+import sys
 from dataclasses import dataclass, field
 
 import pymupdf
@@ -339,11 +341,52 @@ def _space_below(page: pymupdf.Page, block: dict) -> float:
 
 # ---------------------------------------------------------------- moving the rest of the page
 
+def _neighbours(page: pymupdf.Page) -> list[pymupdf.Page]:
+    doc, pno = page.parent, page.number
+    return [doc[i] for i in (pno - 1, pno + 1) if 0 <= i < doc.page_count and _same_size(page, doc[i])]
+
+
+_PAGE_NO_LINE = re.compile(r"^(page\s*)?\d+(\s*(of|/)\s*\d+)?$|\bpage\s*\d+", re.IGNORECASE)
+
+
+def _signature(text: str) -> str:
+    """Text to compare between pages: page numbers may differ, other text (like "Section 2") may not."""
+    text = " ".join(text.split())
+    return re.sub(r"\d+", "#", text) if _PAGE_NO_LINE.search(text) else text
+
+
+def _running(page: pymupdf.Page, in_zone) -> list[pymupdf.Rect] | None:
+    """Running header or footer items: text lines and rules in the zone that repeat at the same place
+    on a neighbouring page (page numbers may differ). None when the page has no neighbour to compare."""
+    others = _neighbours(page)
+    if not others:
+        return None
+    def items(p):
+        out = [(pymupdf.Rect(l["bbox"]), _signature(_line_text(l))) for l in _all_lines(p)]
+        out += [(pymupdf.Rect(d["rect"]), "\u2014rule") for d in p.get_drawings()]
+        out += [(pymupdf.Rect(i["bbox"]), "\u2014image") for i in p.get_image_info()]
+        return [(r, t) for r, t in out if in_zone(r)]
+    mine = items(page)
+    theirs = [items(o) for o in others]
+    found = []
+    for r, t in mine:
+        for other in theirs:
+            if any(t == t2 and abs(r.y0 - r2.y0) < 1.5 and abs(r.y1 - r2.y1) < 1.5 for r2, t2 in other):
+                found.append(r)
+                break
+    return found
+
+
 def _footer_top(page: pymupdf.Page) -> float:
     """Top of the footer zone (running footer / page number), which must never move."""
     h = page.rect.height
+    running = _running(page, lambda r: r.y0 > h * 0.85)
+    if running:
+        return min(r.y0 for r in running)
     tops = [l["bbox"][1] for l in _all_lines(page) if l["bbox"][1] > h * 0.92]
     tops += [d["rect"].y0 for d in page.get_drawings() if d["rect"].y0 > h * 0.92]  # footer rules
+    if running is not None:  # neighbours share no footer: only the very bottom is out of bounds
+        tops = [t for t in tops if t > h * 0.95]
     return min(tops) if tops else h - 36
 
 
@@ -358,7 +401,11 @@ def _objects_below(page: pymupdf.Page, para_bbox, footer: float) -> list[pymupdf
 
 def _header_bottom(page: pymupdf.Page) -> float:
     """Bottom of the header zone (running header), which must never move."""
-    limit = page.rect.height * 0.08
+    h = page.rect.height
+    running = _running(page, lambda r: r.y1 < h * 0.15)
+    if running:
+        return max(r.y1 for r in running)
+    limit = h * 0.08
     bottoms = [l["bbox"][3] for l in _all_lines(page) if l["bbox"][3] < limit]
     bottoms += [i["bbox"][3] for i in page.get_image_info() if i["bbox"][3] < limit]
     bottoms += [d["rect"].y1 for d in page.get_drawings() if d["rect"].y1 < limit]  # header rules
@@ -401,6 +448,17 @@ class ShiftPlan:
     next_page_room: bool = False         # True: next page has space; False: insert a new page
 
 
+class CascadeError(Exception):
+    """Content could not be moved onto a following page; the caller undoes the whole edit."""
+
+
+FLOW_GAP = 12.0  # space left between content carried over and the next page's own content
+
+
+def _same_size(a: pymupdf.Page, b: pymupdf.Page) -> bool:
+    return abs(a.rect.width - b.rect.width) < 1 and abs(a.rect.height - b.rect.height) < 1
+
+
 def _plan_shift(page: pymupdf.Page, para_bbox, dy: float) -> ShiftPlan:
     footer = _footer_top(page)
     objects = _objects_below(page, para_bbox, footer)
@@ -420,21 +478,34 @@ def _plan_shift(page: pymupdf.Page, para_bbox, dy: float) -> ShiftPlan:
     # Overflow: objects that no longer fit go to the next page. Objects are never split, so the cut
     # is the top of the highest object that would cross the footer.
     plan.cut = min(r.y0 for r in objects if r.y1 + dy > footer - 2) - 0.25
+    plan.cut = _keep_heading_with_next(page, plan.cut, region.y0)
     moving = pymupdf.Rect(region.x0, plan.cut, region.x1, region.y1)
     body_top = _header_bottom(page) + 1
     if moving.height > footer - 2 - body_top:
         return ShiftPlan("The content that would move to the next page is taller than a page.")
     doc = page.parent
-    if page.number + 1 < doc.page_count:
-        nxt = doc[page.number + 1]
-        body = _body_rects(nxt)
-        if not body:
-            plan.next_page_room = True
-        else:
-            nb = _union(body)
-            gap = 12.0
-            plan.next_page_room = nb.y1 + moving.height + gap <= _footer_top(nxt) - 2
+    # Carry on into the next page when it is the same size (its own content moves down and, if
+    # need be, on to the page after: the flow cascades). Otherwise a new page is inserted.
+    plan.next_page_room = page.number + 1 < doc.page_count and _same_size(page, doc[page.number + 1])
     return plan
+
+
+def _keep_heading_with_next(page: pymupdf.Page, cut: float, top: float) -> float:
+    """If the text just above the cut is a heading, move it with the content it introduces."""
+    lines = [l for l in _all_lines(page) if top - 0.5 <= l["bbox"][1] and l["bbox"][3] <= cut + 0.5]
+    if not lines:
+        return cut
+    last = max(lines, key=lambda l: l["bbox"][3])
+    sizes = [l["size"] for l in _all_lines(page)]
+    body_size = statistics.median(sizes) if sizes else last["size"]
+    height = last["bbox"][3] - last["bbox"][1]
+    others_on_row = [l for l in lines if l is not last and abs(l["bbox"][1] - last["bbox"][1]) < 1]
+    heading = (last["bold"] or last["size"] > body_size * 1.1) and len(_line_text(last)) < 80
+    above = [l for l in lines if l["bbox"][3] <= last["bbox"][1] + 0.5]
+    single = not above or last["bbox"][1] - max(l["bbox"][3] for l in above) > height * 0.6
+    if heading and single and not others_on_row and cut - last["bbox"][3] < height * 3:
+        return last["bbox"][1] - 0.25
+    return cut
 
 
 def shift_content_below(page: pymupdf.Page, para_bbox, dy: float, dry_run: bool = False) -> tuple[str | None, str]:
@@ -442,56 +513,169 @@ def shift_content_below(page: pymupdf.Page, para_bbox, dy: float, dry_run: bool 
 
     Content is copied exactly (glyphs, fonts, images and vector graphics untouched) from a snapshot
     of the page, after the original objects are removed. When content would pass the footer, the
-    objects that don't fit move to the top of the next page: the next page's content moves down to
-    make room if it can, otherwise a new page is inserted (with the same header and footer).
-    Returns (problem, note): problem is a reason it can't be done (nothing changed), note describes
-    what was done. With dry_run, only checks.
+    objects that don't fit move to the top of the next page, whose own content moves down to make
+    room, and so on page after page. After the last page (or before a page of another size) a new
+    page is inserted with the same header and footer, and page numbers in footers are updated.
+    Returns (problem, note): problem is a reason it can't be done, note describes what was done.
+    With dry_run, only checks the first page. Raises CascadeError when a later page can't take the
+    content; the document is then half-changed and the caller must restore it.
     """
     plan = _plan_shift(page, para_bbox, dy)
     if plan.problem or plan.region is None or dry_run:
         return plan.problem, ""
     doc = page.parent
+    sys.setrecursionlimit(max(sys.getrecursionlimit(), 4 * doc.page_count + 1000))  # one level per page
+    log: dict = {"flowed": [], "inserted": None}
+    _shift(page, plan, dy, log)
+    notes = []
+    if log["flowed"]:
+        pages = sorted(set(log["flowed"]))
+        where = f"page {pages[0] + 1}" if len(pages) == 1 else f"pages {pages[0] + 1} to {pages[-1] + 1}"
+        notes.append(f"Content that no longer fitted flowed on to {where}.")
+    if log["inserted"] is not None:
+        notes.append(f"A new page {log['inserted'] + 1} was added with the same header and footer.")
+        notes.extend(renumber_pages(doc, log["inserted"]))
+    return None, " ".join(notes)
+
+
+def _shift(page: pymupdf.Page, plan: ShiftPlan, dy: float, log: dict) -> None:
+    doc, pno = page.parent, page.number
     snapshot = pymupdf.open()
-    snapshot.insert_pdf(doc, from_page=page.number, to_page=page.number)
+    snapshot.insert_pdf(doc, from_page=pno, to_page=pno)
     region = plan.region
+    body_top = _body_top(page)  # before anything moves
+    header_bottom, footer_top = _header_bottom(page), _footer_top(page)
     _clear(page, region)
     if plan.cut is None:
         page.show_pdf_page(region + (0, dy, 0, dy), snapshot, 0, clip=region)
         snapshot.close()
-        return None, ""
+        return
 
     staying = pymupdf.Rect(region.x0, region.y0, region.x1, plan.cut)
     moving = pymupdf.Rect(region.x0, plan.cut, region.x1, region.y1)
     if staying.height > 0.5:
         page.show_pdf_page(staying + (0, dy, 0, dy), snapshot, 0, clip=staying)
     if plan.next_page_room:
-        nxt = doc[page.number + 1]
+        nxt = doc[pno + 1]
         top = _header_bottom(nxt) + 1
         body = _body_rects(nxt)
         if body:
             first = min(r.y0 for r in body)
-            shift_content_below(nxt, (moving.x0, top - 1, moving.x1, first - 0.5), moving.height + 12)
+            sub = _plan_shift(nxt, (moving.x0, top - 1, moving.x1, first - 0.5), moving.height + FLOW_GAP)
+            if sub.problem:
+                raise CascadeError(f"Page {pno + 2}: {sub.problem}")
+            if sub.region is not None:
+                _shift(nxt, sub, moving.height + FLOW_GAP, log)
             to_y = first
         else:
-            to_y = max(top, _body_top(page))
+            to_y = max(top, body_top)
+        nxt = doc[pno + 1]  # re-fetch: a page may have been inserted further on
         _copy_zone(nxt, snapshot, moving, to_y)
-        note = f"Content that no longer fitted moved to the top of page {page.number + 2}."
+        log["flowed"].append(pno + 1)
     else:
-        # Work everything out first: inserting a page invalidates `page` (callers re-fetch it).
-        pno, width, height = page.number, page.rect.width, page.rect.height
-        header = pymupdf.Rect(0, 0, width, _header_bottom(page) + 1)
-        footer = pymupdf.Rect(0, _footer_top(page) - 1, width, height)
-        to_y = _body_top(page)
-        new = doc.new_page(pno + 1, width=width, height=height)
-        new.show_pdf_page(header, snapshot, 0, clip=header)
-        new.show_pdf_page(footer, snapshot, 0, clip=footer)
-        _copy_zone(new, snapshot, moving, to_y)
-        note = f"Content that no longer fitted moved to a new page {pno + 2}."
-        footer_text = snapshot[0].get_textbox(footer)
-        if any(ch.isdigit() for ch in footer_text):
-            note += " Its footer was copied, so any page number on it needs checking."
+        # The new page starts as a copy of this page as it was before the edit (so header, footer and background are real page
+        # content, not a picture of it) with the body cleared.
+        width, height = page.rect.width, page.rect.height
+        body = pymupdf.Rect(0, header_bottom + 0.5, width, footer_top - 0.5)
+        doc.insert_pdf(snapshot, from_page=0, to_page=0, start_at=pno + 1)  # the page as it was
+        new = doc[pno + 1]
+        _clear(new, body)
+        _copy_zone(new, snapshot, moving, body_top)
+        log["inserted"] = pno + 1
     snapshot.close()
-    return None, note
+
+
+# ---------------------------------------------------------------- page numbers in footers
+
+_NUMBER = re.compile(r"\d+")
+_OF_TOTAL = re.compile(r"^\s*(?:of|/)\s*(\d+)", re.IGNORECASE)
+
+
+def _footer_lines(page: pymupdf.Page) -> list[dict]:
+    top = _footer_top(page) - 1
+    return [l for l in _all_lines(page) if l["bbox"][1] >= top]
+
+
+def _number_in_footer(page: pymupdf.Page, value: int, slot: int | None = None):
+    """(line, match) for the footer number equal to `value`; `slot` is the line's index among the
+    footer lines when it is known."""
+    lines = _footer_lines(page)
+    for i, line in enumerate(lines):
+        if slot is not None and i != slot:
+            continue
+        for m in _NUMBER.finditer(_line_text(line)):
+            if int(m.group()) == value:
+                return i, line, m
+    return None
+
+
+def _page_number_style(doc: pymupdf.Document, inserted: int):
+    """Work out where the page number sits in the footer and the offset between page index and the
+    printed number, from the page the new one was copied from and a neighbour. None if the footer
+    shows no page number."""
+    src = doc[inserted - 1]
+    lines = _footer_lines(src)
+    for slot, line in enumerate(lines):
+        text = _line_text(line)
+        for m in _NUMBER.finditer(text):
+            n = int(m.group())
+            offset = n - inserted  # printed number minus 1-based index of the source page
+            # Confirm with a neighbour: the page before (number n-1) or the original next page,
+            # now after the new one (number n+1).
+            if inserted - 2 >= 0 and _number_in_footer(doc[inserted - 2], n - 1, slot):
+                return slot, offset
+            if inserted + 1 < doc.page_count and _number_in_footer(doc[inserted + 1], n + 1, slot):
+                return slot, offset
+            if doc.page_count == 2 and re.search(r"page\s*\d", text, re.IGNORECASE):
+                return slot, offset
+    return None
+
+
+def renumber_pages(doc: pymupdf.Document, inserted: int) -> list[str]:
+    """After a page was inserted at index `inserted`, update printed page numbers (and "of N" totals)
+    in footers from the new page on. Returns notes for the user."""
+    style = _page_number_style(doc, inserted)
+    if style is None:
+        return []
+    slot, offset = style
+    old_total = doc.page_count - 1 + offset
+    failed = []
+    changed = 0
+    for i in range(doc.page_count):
+        page = doc[i]
+        lines = _footer_lines(page)
+        if slot >= len(lines):
+            continue
+        line = lines[slot]
+        text = _line_text(line)
+        current = i + offset if i >= inserted else i + 1 + offset
+        wanted = i + 1 + offset
+        found = None
+        for m in _NUMBER.finditer(text):
+            if int(m.group()) == current:
+                found = m
+                break
+        if found is None:
+            continue
+        new_text = text[:found.start()] + str(wanted) + text[found.end():]
+        tail = _OF_TOTAL.match(text[found.end():])
+        if tail and int(tail.group(1)) == old_total:
+            a = found.end() + tail.start(1)
+            b = found.end() + tail.end(1)
+            new_text = text[:found.start()] + str(wanted) + text[found.end():a] + str(old_total + 1) + text[b:]
+        if new_text == text:
+            continue
+        result = replace_in_line(doc, i, line["bbox"], text, new_text, push_content=False)
+        if result.applied:
+            changed += 1
+        else:
+            failed.append(i + 1)
+    notes = []
+    if changed:
+        notes.append(f"Page numbers in the footer were updated on {changed} page{'s' if changed != 1 else ''}.")
+    if failed:
+        notes.append("Check the page number on page " + ", ".join(map(str, failed)) + ".")
+    return notes
 
 
 def _body_top(page: pymupdf.Page) -> float:
@@ -853,7 +1037,7 @@ def _reflow_paragraph(page: pymupdf.Page, cache: FontCache, block: dict, edited_
                 "the content below."])
         if dy > 0 and block["bbox"][3] + dy > _footer_top(page) - 2:
             return EditResult("overflow", "paragraph", region=region, warnings=[
-                "The paragraph would run into the footer. Continuing onto the next page isn't supported yet."])
+                "The edited paragraph would no longer fit on this page. Splitting one paragraph across two pages isn't supported yet."])
         problem, _ = shift_content_below(page, block["bbox"], dy, dry_run=True)  # check before changing anything
         if problem:
             return EditResult("overflow", "paragraph", region=region, warnings=[
