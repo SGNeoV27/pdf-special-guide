@@ -115,6 +115,8 @@ def remove(page: pymupdf.Page, info: dict) -> None:
     """Take one picture off this page only (other pages that share it are not touched)."""
     r = pymupdf.Rect(info["bbox"])
     inner = pymupdf.Rect(r.x0 + r.width * 0.25, r.y0 + r.height * 0.25, r.x1 - r.width * 0.25, r.y1 - r.height * 0.25)
+    from footes_engine import contentfix
+    contentfix.protect_line_styles(page)
     page.add_redact_annot(inner, fill=False, cross_out=False)
     page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_REMOVE,
                           graphics=pymupdf.PDF_REDACT_LINE_ART_NONE,

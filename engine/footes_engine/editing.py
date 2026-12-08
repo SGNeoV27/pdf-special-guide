@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 
 import pymupdf
 
-from footes_engine import fonts
+from footes_engine import contentfix, fonts
 
 _HELV = pymupdf.Font("helv")
 TEXT_FLAGS = pymupdf.TEXT_PRESERVE_WHITESPACE | pymupdf.TEXT_PRESERVE_LIGATURES | pymupdf.TEXT_MEDIABOX_CLIP
@@ -278,6 +278,7 @@ def _apply_replacement(line: dict, offset: int, old: str, new: str) -> list[Run]
 # ---------------------------------------------------------------- writing
 
 def _remove_glyphs(page: pymupdf.Page, rects: list[pymupdf.Rect]) -> None:
+    contentfix.protect_line_styles(page)
     for r in rects:
         shrink = r.height * 0.2  # stay clear of the lines above and below
         page.add_redact_annot(pymupdf.Rect(r.x0 - 0.5, r.y0 + shrink, r.x1 + 0.5, r.y1 - shrink), fill=False,
@@ -429,6 +430,7 @@ def _union(rects: list[pymupdf.Rect]) -> pymupdf.Rect:
 
 
 def _clear(page: pymupdf.Page, rect: pymupdf.Rect) -> None:
+    contentfix.protect_line_styles(page)
     page.add_redact_annot(rect, fill=False, cross_out=False)
     page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_REMOVE,
                           graphics=pymupdf.PDF_REDACT_LINE_ART_REMOVE_IF_COVERED,
@@ -907,6 +909,14 @@ def _replace_found(page, block, li, offset, old, new, push_content) -> EditResul
     return _reflow_paragraph(page, cache, block, li, runs, align, push_content)
 
 
+def _visible_box(d: dict) -> bool:
+    """A drawn border, or a fill that isn't plain white (white panels are just page background)."""
+    if "s" in d.get("type", ""):
+        return True
+    fill = d.get("fill")
+    return bool(fill) and min(fill) < 0.97
+
+
 def _free_right_edge(page: pymupdf.Page, block: dict) -> float:
     """For a one-line block, how far right text may grow before hitting other content or the margin."""
     x0, y0, x1, y1 = block["bbox"]
@@ -917,10 +927,14 @@ def _free_right_edge(page: pymupdf.Page, block: dict) -> float:
         bx0, by0, _, by1 = b["bbox"]
         if bx0 >= x1 - 0.5 and by0 < y1 and by1 > y0:
             edge = min(edge, bx0 - 4)
-    for d in page.get_drawings():  # table cell borders
+    for d in page.get_drawings():
         r = d["rect"]
-        if r.width < 2 and r.x0 >= x1 - 0.5 and r.y0 < y1 and r.y1 > y0:
+        if r.width < 2 and r.x0 >= x1 - 0.5 and r.y0 < y1 and r.y1 > y0:  # table cell borders
             edge = min(edge, r.x0 - 2)
+        elif r.x0 <= x0 + 0.5 and r.x1 >= x1 - 0.5 and r.y0 <= y0 + 0.5 and r.y1 >= y1 - 0.5 \
+                and r.width < page.rect.width * 0.98 and _visible_box(d):
+            # A box or shaded panel around the text: keep the same gap on the right as on the left.
+            edge = min(edge, r.x1 - max(2.0, x0 - r.x0))
     return edge
 
 
