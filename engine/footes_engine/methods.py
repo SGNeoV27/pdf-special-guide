@@ -696,7 +696,8 @@ def text_style_at(params: dict) -> dict:
     point = pymupdf.Point(float(params.get("x", 0)), float(params.get("y", 0))) * page.transformation_matrix
     span = editing.nearest_span(page, point)
     return {"font": editing.font_label(page, span), "size": round(span["size"], 1),
-            "color": "#%06x" % span["color"], "bold": bool(span["flags"] & 16)}
+            "color": "#%06x" % span["color"], "bold": bool(span["flags"] & 16),
+            "matched": bool(span.get("text"))}
 
 
 def text_add(params: dict) -> dict:

@@ -170,7 +170,7 @@ export function TextPlacer({
         <span>
           {note ??
             (spot
-              ? `Type your text. Font: ${style?.font ?? "Helvetica"} (from the nearest text). Ctrl+Enter or Add puts it on the page.`
+              ? `Type your text. Font: ${style?.font ?? "Helvetica"} ${style?.matched ? "(from the nearest text)" : "(no text nearby to match)"}. Ctrl+Enter or Add puts it on the page.`
               : "Click where the text should start. Esc cancels.")}
         </span>
         <button onClick={onCancel} disabled={busy}>

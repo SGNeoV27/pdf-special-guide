@@ -8,6 +8,10 @@ export function editBlockedReason(info: DocumentInfo): string | null {
   if (!info.can_modify) return "This file's security settings don't allow editing.";
   return null;
 }
+
+export function changeBlockedReason(info: DocumentInfo): string | null {
+  return info.can_modify ? null : "This file's security settings don't allow changes.";
+}
 import { Viewer } from "./Viewer";
 
 /** What one tab shows: the pages, or why they can't be shown yet. */
@@ -45,6 +49,7 @@ export function DocumentPanel({
           active={active}
           revision={tab.revision ?? 0}
           editBlocked={editBlockedReason(info)}
+          changeBlocked={changeBlockedReason(info)}
           onEdited={onEdited}
         />
       )}

@@ -36,11 +36,14 @@ interface Props {
   revision: number;
   /** Why the text can't be edited, or null when it can. */
   editBlocked: string | null;
+  /** Why nothing in the file may be changed (its security settings), or null. Scans can still be
+   *  added to, rotated and reordered even though their text can't be edited. */
+  changeBlocked: string | null;
   onEdited: (state: EditState) => void;
 }
 
 /** One document's pages, toolbar and side panel. Text can be selected, copied and searched. */
-export function Viewer({ docId, password, active, revision, editBlocked, onEdited }: Props) {
+export function Viewer({ docId, password, active, revision, editBlocked, changeBlocked, onEdited }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -78,7 +81,7 @@ export function Viewer({ docId, password, active, revision, editBlocked, onEdite
 
   /** Choose a picture, then let the user put it on a page. */
   async function startImage() {
-    if (editBlocked) return;
+    if (changeBlocked) return;
     const path = await openDialog({
       multiple: false,
       title: "Choose a picture or signature",
@@ -93,7 +96,7 @@ export function Viewer({ docId, password, active, revision, editBlocked, onEdite
   }
 
   function startAddText() {
-    if (editBlocked) return;
+    if (changeBlocked) return;
     setEditMode(false);
     setTarget(null);
     setPlacing(null);
@@ -102,7 +105,7 @@ export function Viewer({ docId, password, active, revision, editBlocked, onEdite
   }
 
   function startMove() {
-    if (editBlocked) return;
+    if (changeBlocked) return;
     setAdding(false);
     setEditMode(false);
     setTarget(null);
@@ -386,7 +389,7 @@ export function Viewer({ docId, password, active, revision, editBlocked, onEdite
       }
     },
   };
-  const canChangePages = !editBlocked;
+  const canChangePages = !changeBlocked;
 
   function selectAllText() {
     const container = containerRef.current;
@@ -500,24 +503,24 @@ export function Viewer({ docId, password, active, revision, editBlocked, onEdite
         <button
           className={adding ? "on" : ""}
           onClick={() => (adding ? setAdding(false) : startAddText())}
-          disabled={!!editBlocked}
-          title={editBlocked ?? "Add new text anywhere on the page"}
+          disabled={!!changeBlocked}
+          title={changeBlocked ?? "Add new text anywhere on the page"}
         >
           T Add text
         </button>
         <button
           className={placing?.mode === "insert" ? "on" : ""}
           onClick={() => (placing?.mode === "insert" ? setPlacing(null) : void startImage())}
-          disabled={!!editBlocked}
-          title={editBlocked ?? "Insert a picture, such as a signature"}
+          disabled={!!changeBlocked}
+          title={changeBlocked ?? "Insert a picture, such as a signature"}
         >
           ✍ Insert image
         </button>
         <button
           className={placing?.mode === "move" ? "on" : ""}
           onClick={() => (placing?.mode === "move" ? setPlacing(null) : startMove())}
-          disabled={!!editBlocked}
-          title={editBlocked ?? "Move a picture or some text, or resize a picture"}
+          disabled={!!changeBlocked}
+          title={changeBlocked ?? "Move a picture or some text, or resize a picture"}
         >
           ⤡ Move
         </button>

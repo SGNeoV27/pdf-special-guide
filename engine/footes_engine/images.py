@@ -80,8 +80,11 @@ def preview(png: bytes) -> tuple[str, int, int]:
 def image_at(page: pymupdf.Page, point: pymupdf.Point) -> dict | None:
     """The topmost picture on the page under a point (MuPDF coordinates), or None."""
     found = None
+    page_area = abs(page.rect)
     for info in page.get_image_info(xrefs=True):
         r = pymupdf.Rect(info["bbox"])
+        if abs(r & page.rect) > page_area * 0.8:
+            continue  # the page itself (a scan or full-page background), never something to move
         if r.contains(point) and r.width > 2 and r.height > 2:
             found = info  # later entries are drawn on top
     return found

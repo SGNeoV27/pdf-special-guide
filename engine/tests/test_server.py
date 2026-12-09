@@ -578,3 +578,22 @@ def test_add_text_bold_uses_the_documents_own_bold_font(engine, tmp_path):
         spans = [s for b in doc[0].get_text("dict")["blocks"] for l in b.get("lines", []) for s in l["spans"]
                  if s["text"] == "Bold note"]
         assert spans and "bold" in spans[0]["font"].lower()
+
+
+def test_scans_can_be_added_to(engine, tmp_path):
+    import pymupdf
+    src = tmp_path / "scan.pdf"
+    src.write_bytes((CORPUS / "scanned.pdf").read_bytes())
+    doc_id = engine.call("document.open", path=str(src))["result"]["doc_id"]
+    style = engine.call("text.style_at", doc_id=doc_id, page=0, x=100, y=700)["result"]
+    assert style["font"] == "Helvetica" and style["size"] == 11
+    r = engine.call("text.add", doc_id=doc_id, page=0, x=100, y=700, text="Received 9/12/2026", size=12)["result"]
+    assert r["status"] == "ok"
+    # The scanned page picture itself is never picked up to be moved.
+    assert engine.call("images.at", doc_id=doc_id, page=0, x=300, y=400)["result"]["found"] is False
+    assert engine.call("text.block_at", doc_id=doc_id, page=0, x=105, y=692)["result"]["found"] is True
+    out = tmp_path / "scan-added.pdf"
+    engine.call("document.save", doc_id=doc_id, path=str(out))
+    with pymupdf.open(out) as doc:
+        assert "Received 9/12/2026" in doc[0].get_text()
+        assert len(doc[0].get_image_info()) == 1

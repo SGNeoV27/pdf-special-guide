@@ -1112,7 +1112,9 @@ def move_text_block(doc: pymupdf.Document, page_no: int, contains: str, dx: floa
 def block_at(page: pymupdf.Page, point: pymupdf.Point) -> dict | None:
     """The text block (as MuPDF groups it) under a point, or None."""
     for block in _blocks(page):
-        if pymupdf.Rect(block["bbox"]).contains(point) and any(_line_text(l).strip() for l in block["lines"]):
+        visible = any(span["text"].strip() and span.get("alpha", 255) > 0
+                      for line in block["lines"] for span in line["spans"])
+        if visible and pymupdf.Rect(block["bbox"]).contains(point):  # not a scan's hidden OCR text
             return block
     return None
 

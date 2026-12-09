@@ -181,6 +181,8 @@ export interface TextStyle {
   size: number;
   color: string;
   bold: boolean;
+  /** False when there is no text on the page to copy the look of (for example a scan). */
+  matched: boolean;
 }
 export const textStyleAt = (docId: string, page: number, x: number, y: number) =>
   request<TextStyle>("text.style_at", { doc_id: docId, page, x, y });
