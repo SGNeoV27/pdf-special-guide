@@ -26,7 +26,14 @@ export interface DocumentInfo {
   scanned?: boolean;
   /** Set when the engine is holding the document open. */
   doc_id?: string;
+  /** Made from pictures here: not saved as a PDF yet, so Save asks for a name. */
+  from_pictures?: boolean;
 }
+
+/** Picture files Open accepts; each opens as a new PDF. */
+export const PICTURE_EXTENSIONS = ["jpg", "jpeg", "jfif", "png", "bmp", "gif", "tif", "tiff", "webp", "jxr", "jp2", "psd", "pnm", "heic"];
+export const picturesToPdf = (paths: string[], name: string) =>
+  request<DocumentInfo>("document.from_pictures", { paths, name });
 
 export interface RecentFile {
   path: string;

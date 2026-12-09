@@ -35,7 +35,15 @@ async fn document_bytes(engine: State<'_, Engine>, doc_id: String) -> Result<tau
 fn startup_files() -> Vec<String> {
     std::env::args()
         .skip(1)
-        .filter(|a| a.to_lowercase().ends_with(".pdf") && std::path::Path::new(a).is_file())
+        .filter(|a| {
+            // PDFs, and pictures (which open as new PDFs).
+            let lower = a.to_lowercase();
+            const KINDS: [&str; 15] = [
+                ".pdf", ".jpg", ".jpeg", ".jfif", ".png", ".bmp", ".gif", ".tif", ".tiff", ".webp", ".jxr",
+                ".jp2", ".psd", ".pnm", ".heic",
+            ];
+            KINDS.iter().any(|k| lower.ends_with(k)) && std::path::Path::new(a).is_file()
+        })
         .collect()
 }
 

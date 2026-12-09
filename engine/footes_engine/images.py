@@ -133,3 +133,45 @@ def stretch(page: pymupdf.Page, box: pymupdf.Rect, data: bytes) -> pymupdf.Rect:
         raise ValueError("The box for the picture is too small or off the page.")
     page.insert_image(box, stream=data, keep_proportion=False, overlay=True)
     return box
+
+
+# Picture files that can be opened as PDFs (what MuPDF reads). HEIC (iPhone photos) is not among them.
+OPENABLE = (".jpg", ".jpeg", ".jfif", ".png", ".bmp", ".gif", ".tif", ".tiff", ".jxr", ".wdp", ".jpx", ".jp2",
+            ".pnm", ".pgm", ".ppm", ".pbm", ".pam", ".psd", ".webp")
+A4 = (595.28, 841.89)
+
+
+def is_picture(path: str) -> bool:
+    return isinstance(path, str) and path.lower().endswith(OPENABLE)
+
+
+def pictures_to_pdf(paths: list[str]) -> pymupdf.Document:
+    """One A4 page per picture (per frame for multi-page TIFFs), portrait or landscape to suit the
+    picture, which fills the page keeping its shape. Photos keep their camera orientation, and
+    JPEGs are kept as they are (no loss of quality)."""
+    out = pymupdf.open()
+    for path in paths:
+        if path.lower().endswith((".heic", ".heif")):
+            raise ValueError(f"{os.path.basename(path)} is an iPhone HEIC photo, which can't be read. "
+                             "Save it as JPEG first (on the iPhone: Settings > Camera > Formats > Most Compatible).")
+        if os.path.getsize(path) > MAX_IMAGE_BYTES * 4:
+            raise ValueError(f"{os.path.basename(path)} is larger than 120 MB.")
+        try:
+            pic = pymupdf.open(path)
+        except Exception:
+            raise ValueError(f"{os.path.basename(path)} couldn't be read as a picture.")
+        try:
+            if pic.is_pdf:
+                raise ValueError(f"{os.path.basename(path)} is not a picture.")
+            for i in range(pic.page_count):
+                one = pymupdf.open("pdf", pic.convert_to_pdf(i, i))
+                r = one[0].rect
+                w, h = A4 if r.height >= r.width else (A4[1], A4[0])
+                page = out.new_page(width=w, height=h)
+                page.show_pdf_page(page.rect, one, 0, keep_proportion=True)
+                one.close()
+        finally:
+            pic.close()
+    if out.page_count == 0:
+        raise ValueError("No pictures were chosen.")
+    return pymupdf.open(stream=out.tobytes(garbage=3, deflate=True), filetype="pdf")

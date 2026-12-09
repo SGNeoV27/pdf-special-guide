@@ -4,19 +4,23 @@ interface Props {
   ready: boolean;
   recent: RecentFile[];
   onOpen: () => void;
+  onCombine: () => void;
   onOpenRecent: (path: string) => void;
   onRemove: (path: string) => void;
   onClear: () => void;
 }
 
 /** Shown when no file is open: open button, drop hint and recent files. */
-export function StartPage({ ready, recent, onOpen, onOpenRecent, onRemove, onClear }: Props) {
+export function StartPage({ ready, recent, onOpen, onCombine, onOpenRecent, onRemove, onClear }: Props) {
   return (
     <div className="start">
       <button className="primary" onClick={onOpen} disabled={!ready}>
-        Open a PDF…
+        Open a PDF or picture…
       </button>
-      <p className="hint">or drag PDF files onto this window</p>
+      <button onClick={onCombine} disabled={!ready}>
+        Combine pictures into one PDF…
+      </button>
+      <p className="hint">or drag PDFs or pictures onto this window</p>
 
       {recent.length > 0 && (
         <section className="recent">

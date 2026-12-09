@@ -115,9 +115,51 @@ UNDO_LIMIT = 30
 _next_doc = 0
 
 
-def document_open(params: dict) -> dict:
-    """Open a PDF for viewing and editing. A locked file is not kept open."""
+def _register_new(doc: pymupdf.Document, name: str, path: str) -> dict:
+    """Keep a document made here (not read from a PDF file) open, as unsaved work."""
     global _next_doc
+    _next_doc += 1
+    doc_id = f"doc{_next_doc}"
+    _open_docs[doc_id] = doc
+    _sources[doc_id] = {}  # no PDF file behind it yet: Save always asks for a name
+    _version[doc_id] = 1
+    _saved_version[doc_id] = 0
+    return {
+        "doc_id": doc_id, "path": path, "name": name, "size_bytes": 0, "encrypted": False,
+        "needs_password": False, "page_count": doc.page_count, "title": "", "author": "", "producer": "",
+        "can_modify": True, "repaired": False, "scanned": True, "from_pictures": True,
+    }
+
+
+def _pictures(paths) -> pymupdf.Document:
+    if not isinstance(paths, list) or not paths or not all(isinstance(p, str) for p in paths):
+        raise EngineError("bad_request", "No pictures were given.")
+    for p in paths:
+        if not os.path.isfile(p):
+            raise EngineError("not_found", f"The file could not be found: {p}")
+    try:
+        return images.pictures_to_pdf(paths)
+    except ValueError as exc:
+        raise EngineError("bad_image", str(exc))
+
+
+def document_from_pictures(params: dict) -> dict:
+    """Make one PDF from several pictures, in the order given. It stays unsaved until Save As."""
+    paths = params.get("paths")
+    doc = _pictures(paths)
+    name = params.get("name") if isinstance(params.get("name"), str) else "Pictures.pdf"
+    return _register_new(doc, name, os.path.join(os.path.dirname(os.path.abspath(paths[0])), name))
+
+
+def document_open(params: dict) -> dict:
+    """Open a PDF for viewing and editing. A locked file is not kept open. A picture file opens as
+    a new, unsaved PDF of one page."""
+    global _next_doc
+    path = params.get("path")
+    if images.is_picture(path) or (isinstance(path, str) and path.lower().endswith((".heic", ".heif"))):
+        doc = _pictures([path])
+        stem = os.path.splitext(os.path.basename(path))[0]
+        return _register_new(doc, stem + ".pdf", os.path.abspath(path))
     doc, info = _load(params.get("path"), params.get("password"))
     if info["needs_password"]:
         doc.close()
@@ -844,6 +886,7 @@ METHODS = {
     "text.add": text_add,
     "text.block_at": text_block_at,
     "text.move": text_move,
+    "document.from_pictures": document_from_pictures,
     "settings.get": settings_get,
     "settings.set": settings_set,
     "recent.list": recent_list,

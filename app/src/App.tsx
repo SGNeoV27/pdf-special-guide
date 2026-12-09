@@ -19,7 +19,7 @@ import { Menu, Menubar } from "./Menubar";
 import { AboutDialog, PropertiesDialog, ShortcutsDialog } from "./Dialogs";
 import { sendViewerCommand } from "./viewerCommands";
 import { ConvertDialog } from "./ConvertDialog";
-import { ConvertMethod, EditState, convertOptions, redoEdit, undoEdit } from "./engine";
+import { ConvertMethod, EditState, PICTURE_EXTENSIONS, convertOptions, picturesToPdf, redoEdit, undoEdit } from "./engine";
 
 type Theme = "system" | "light" | "dark";
 type DialogName = "about" | "shortcuts" | "properties" | "convert" | null;
@@ -28,7 +28,7 @@ function applyTheme(theme: Theme) {
   const dark = theme === "dark" || (theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
   document.documentElement.dataset.theme = dark ? "dark" : "light";
 }
-import { Tab, TabsState, addTab, closeTab, copyName, emptyTabs, moveTab, tabKey, updateTab } from "./tabs";
+import { Tab, TabsState, addTab, closeTab, copyName, emptyTabs, fileName, moveTab, tabKey, updateTab } from "./tabs";
 import { DocumentPanel } from "./DocumentPanel";
 import { StartPage } from "./StartPage";
 
@@ -102,6 +102,8 @@ export default function App() {
             name: info.name,
             error: undefined,
             password: info.needs_password ? undefined : password,
+            // A picture opens as a new PDF that isn't saved anywhere yet.
+            ...(info.from_pictures ? { edit: { can_undo: false, can_redo: false, unsaved: true } } : {}),
           }),
         );
         if (!info.needs_password) refreshRecent();
@@ -134,8 +136,46 @@ export default function App() {
   }, [engine.kind, openPaths]);
 
   async function pickFiles() {
-    const picked = await open({ multiple: true, filters: [{ name: "PDF files", extensions: ["pdf"] }] });
+    const picked = await open({
+      multiple: true,
+      filters: [
+        { name: "PDFs and pictures", extensions: ["pdf", ...PICTURE_EXTENSIONS] },
+        { name: "PDF files", extensions: ["pdf"] },
+        { name: "Pictures", extensions: PICTURE_EXTENSIONS },
+      ],
+    });
     if (picked) openPaths(Array.isArray(picked) ? picked : [picked]);
+  }
+
+  /** Several pictures, in the order chosen, become one new PDF. */
+  async function combinePictures() {
+    const picked = await open({
+      multiple: true,
+      title: "Choose the pictures for the PDF",
+      filters: [{ name: "Pictures", extensions: PICTURE_EXTENSIONS }],
+    });
+    const paths = picked ? (Array.isArray(picked) ? picked : [picked]) : [];
+    if (!paths.length) return;
+    const folder = paths[0].replace(/[\\/][^\\/]*$/, "");
+    let n = 1;
+    const sep = paths[0].includes("\\") ? "\\" : "/";
+    let path = `${folder}${sep}Combined pictures.pdf`;
+    while (tabsRef.current.tabs.some((t) => t.key === tabKey(path))) path = `${folder}${sep}Combined pictures (${++n}).pdf`;
+    setTabs((s) => addTab(s, path));
+    try {
+      const info = await picturesToPdf(paths, fileName(path));
+      setTabs((s) =>
+        updateTab(s, tabKey(path), {
+          loading: false,
+          info,
+          name: info.name,
+          edit: { can_undo: false, can_redo: false, unsaved: true },
+        }),
+      );
+      setMessage(`${paths.length} picture${paths.length === 1 ? "" : "s"} made into ${info.page_count} page${info.page_count === 1 ? "" : "s"}. Use Save to keep it as a PDF.`);
+    } catch (e) {
+      setTabs((s) => updateTab(s, tabKey(path), { loading: false, error: (e as Error).message }));
+    }
   }
 
   /**
@@ -146,7 +186,9 @@ export default function App() {
     const docId = tab.info?.doc_id;
     if (!docId) return;
     const target = await save({
-      defaultPath: copyName(tab.path),
+      defaultPath: tab.info?.from_pictures
+        ? tab.path.replace(/[^\\/]*$/, tab.info.name)
+        : copyName(tab.path),
       filters: [{ name: "PDF files", extensions: ["pdf"] }],
     });
     if (!target) return;
@@ -171,7 +213,9 @@ export default function App() {
         const moved = moveTab(s, tab.key, saved.path);
         const key = tabKey(saved.path);
         const t = moved.tabs.find((x) => x.key === key);
-        return t?.edit ? updateTab(moved, key, { edit: { ...t.edit, unsaved: false } }) : moved;
+        // Once saved, a PDF made from pictures is an ordinary PDF file.
+        const info = t?.info?.from_pictures ? { ...t.info, from_pictures: false, path: saved.path, name: saved.name } : t?.info;
+        return t?.edit ? updateTab(moved, key, { info, edit: { ...t.edit, unsaved: false } }) : moved;
       });
       setMessage(`Saved as ${saved.name}`);
       refreshRecent();
@@ -205,6 +249,7 @@ export default function App() {
   async function saveTab(tab: Tab) {
     const docId = tab.info?.doc_id;
     if (!docId || !tab.edit?.unsaved) return;
+    if (tab.info?.from_pictures) return saveAs(tab); // never write over the picture itself
     if (!replaceAgreed.current.has(tab.key)) {
       const ok = await ask(
         `Save your changes into ${tab.name}? This replaces the original file. ` +
@@ -273,7 +318,12 @@ export default function App() {
         else if (p.type === "leave") setDragging(false);
         else if (p.type === "drop") {
           setDragging(false);
-          openPaths(p.paths.filter((path) => path.toLowerCase().endsWith(".pdf")));
+          openPaths(
+            p.paths.filter((path) => {
+              const ext = path.toLowerCase().split(".").pop() ?? "";
+              return ext === "pdf" || PICTURE_EXTENSIONS.includes(ext);
+            }),
+          );
         }
       })
       .then((unlisten) => (cancelled ? unlisten() : (stop = unlisten)));
@@ -334,6 +384,7 @@ export default function App() {
       label: "File",
       items: [
         { label: "Open…", shortcut: "Ctrl+O", disabled: !ready, run: () => void pickFiles() },
+        { label: "Combine pictures into one PDF…", disabled: !ready, run: () => void combinePictures() },
         {
           label: "Save",
           shortcut: "Ctrl+S",
@@ -535,6 +586,7 @@ export default function App() {
             ready={ready}
             recent={recent}
             onOpen={pickFiles}
+            onCombine={() => void combinePictures()}
             onOpenRecent={(path) => openPaths([path])}
             onRemove={(path) => removeRecent(path).then(refreshRecent)}
             onClear={() => clearRecent().then(refreshRecent)}

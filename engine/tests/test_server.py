@@ -597,3 +597,41 @@ def test_scans_can_be_added_to(engine, tmp_path):
     with pymupdf.open(out) as doc:
         assert "Received 9/12/2026" in doc[0].get_text()
         assert len(doc[0].get_image_info()) == 1
+
+
+def _photo(path, w=3000, h=2000):
+    import pymupdf
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, w, h), False)
+    pix.clear_with(180)
+    pix.save(str(path), jpg_quality=85)
+    return path
+
+
+def test_open_a_picture_as_pdf(engine, tmp_path):
+    import pymupdf
+    photo = _photo(tmp_path / "receipt.jpg")
+    before = photo.read_bytes()
+    info = engine.call("document.open", path=str(photo))["result"]
+    assert info["from_pictures"] and info["name"] == "receipt.pdf" and info["page_count"] == 1
+    state = engine.call("edit.state", doc_id=info["doc_id"])["result"]
+    assert state["unsaved"] is True
+    out = tmp_path / "receipt.pdf"
+    engine.call("document.save", doc_id=info["doc_id"], path=str(out))
+    assert photo.read_bytes() == before  # the picture itself is never touched
+    with pymupdf.open(out) as doc:
+        page = doc[0]
+        assert round(page.rect.width) == 842 and round(page.rect.height) == 595  # landscape A4 for a wide photo
+        # The JPEG is kept as JPEG, not re-compressed.
+        xref = [x for x in range(1, doc.xref_length()) if doc.xref_get_key(x, "Subtype")[1] == "/Image"][0]
+        assert doc.xref_get_key(xref, "Filter")[1] == "/DCTDecode"
+
+
+def test_combine_pictures_into_one_pdf(engine, tmp_path):
+    a = _photo(tmp_path / "a.jpg", 1000, 1500)
+    b = _photo(tmp_path / "b.jpg", 1500, 1000)
+    info = engine.call("document.from_pictures", paths=[str(a), str(b)], name="Scans.pdf")["result"]
+    assert info["page_count"] == 2 and info["name"] == "Scans.pdf"
+    bad = tmp_path / "photo.heic"
+    bad.write_bytes(b"not readable")
+    r = engine.call("document.from_pictures", paths=[str(a), str(bad)])
+    assert r["error"]["code"] == "bad_image" and "HEIC" in r["error"]["message"]
