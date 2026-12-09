@@ -536,3 +536,45 @@ def test_move_and_resize_picture(engine, tmp_path):
     engine.call("edit.undo", doc_id=doc_id)
     back = engine.call("images.at", doc_id=doc_id, page=0, x=175, y=125)["result"]
     assert back["found"]
+
+
+def test_add_text_in_nearby_font_and_move_it(engine, tmp_path):
+    import pymupdf
+    src = tmp_path / "form.pdf"
+    src.write_bytes((CORPUS / "financial-report.pdf").read_bytes())
+    doc_id = engine.call("document.open", path=str(src))["result"]["doc_id"]
+    style = engine.call("text.style_at", doc_id=doc_id, page=0, x=60, y=842 - 470)["result"]
+    assert style["font"] and style["size"] > 3
+    r = engine.call("text.add", doc_id=doc_id, page=0, x=300, y=100, text="Signed: J Smith\n9 December 2026",
+                    size=10)["result"]
+    assert r["status"] == "ok" and r["can_undo"]
+    x0, y0, x1, y1 = r["pdf_rect"]
+    assert abs(x0 - 300) < 0.5 and abs(y1 - 100) < 0.5 and y1 - y0 > 20
+    block = engine.call("text.block_at", doc_id=doc_id, page=0, x=310, y=95)["result"]
+    assert block["found"] and "Signed: J Smith" in block["text"]
+    moved = engine.call("text.move", doc_id=doc_id, page=0, x=310, y=95, dx=-200, dy=50)["result"]
+    assert moved["status"] == "ok", moved
+    out = tmp_path / "added.pdf"
+    engine.call("document.save", doc_id=doc_id, path=str(out))
+    with pymupdf.open(out) as doc:
+        page = doc[0]
+        hit = page.search_for("Signed: J Smith")
+        assert len(hit) == 1
+        assert abs(hit[0].x0 - 100) < 1  # moved left by 200
+        assert abs(hit[0].y0 - (842 - 150)) < 4  # and up by 50
+        assert "9 December 2026" in page.get_text()
+
+
+def test_add_text_bold_uses_the_documents_own_bold_font(engine, tmp_path):
+    import pymupdf
+    src = tmp_path / "form.pdf"
+    src.write_bytes((CORPUS / "financial-report.pdf").read_bytes())
+    doc_id = engine.call("document.open", path=str(src))["result"]["doc_id"]
+    r = engine.call("text.add", doc_id=doc_id, page=0, x=60, y=150, text="Bold note", size=10, bold=True)["result"]
+    assert r["status"] == "ok"
+    out = tmp_path / "bold.pdf"
+    engine.call("document.save", doc_id=doc_id, path=str(out))
+    with pymupdf.open(out) as doc:
+        spans = [s for b in doc[0].get_text("dict")["blocks"] for l in b.get("lines", []) for s in l["spans"]
+                 if s["text"] == "Bold note"]
+        assert spans and "bold" in spans[0]["font"].lower()

@@ -1106,16 +1106,40 @@ def move_text_block(doc: pymupdf.Document, page_no: int, contains: str, dx: floa
     found = _find(page, contains)
     if not found:
         return EditResult("not_found", warnings=[f"'{contains}' was not found on page {page_no + 1}."])
-    block = found[0]
+    return _move_block(page, found[0], dx, dy)
+
+
+def block_at(page: pymupdf.Page, point: pymupdf.Point) -> dict | None:
+    """The text block (as MuPDF groups it) under a point, or None."""
+    for block in _blocks(page):
+        if pymupdf.Rect(block["bbox"]).contains(point) and any(_line_text(l).strip() for l in block["lines"]):
+            return block
+    return None
+
+
+def move_block_at(doc: pymupdf.Document, page_no: int, point: pymupdf.Point, dx: float, dy: float) -> EditResult:
+    reason = check_can_edit(doc)
+    if reason:
+        return EditResult("permission_denied", warnings=[reason])
+    page = doc[page_no]
+    block = block_at(page, point)
+    if block is None:
+        return EditResult("not_found", warnings=["That text is no longer there. Click it again."])
+    return _move_block(page, block, dx, dy)
+
+
+def _move_block(page: pymupdf.Page, block: dict, dx: float, dy: float) -> EditResult:
     cache = FontCache(page)
     old = pymupdf.Rect(block["bbox"])
     new = old + (dx, dy, dx, dy)
     if not page.rect.contains(new):
-        return EditResult("overflow", "move", warnings=["The block would move off the page."])
+        return EditResult("overflow", "move", warnings=["The text would move off the page."])
     _remove_glyphs(page, [pymupdf.Rect(l["bbox"]) for l in block["lines"]])
     all_runs: list[Run] = []
     for line in block["lines"]:
         for span in line["spans"]:
+            if not span["text"]:
+                continue
             run = Run(span["text"], span)
             _write_runs(page, cache, [run], span["origin"][0] + dx, span["origin"][1] + dy)
             all_runs.append(run)
@@ -1123,6 +1147,76 @@ def move_text_block(doc: pymupdf.Document, page_no: int, contains: str, dx: floa
     overlaps = [b for b in _blocks(page) if pymupdf.Rect(b["bbox"]).intersects(new) and
                 not pymupdf.Rect(b["bbox"]).intersects(old)]
     if overlaps:
-        warnings.append("The moved block overlaps other text.")
+        warnings.append("The moved text overlaps other text.")
     return EditResult("ok", "move", _font_report(all_runs), warnings, old | new,
                       old_origin=(old.x0, old.y0), new_origin=(new.x0, new.y0))
+
+
+# ---------------------------------------------------------------- new text
+
+DEFAULT_SPAN = {"font": "Helvetica", "flags": 0, "size": 11.0, "color": 0, "text": "", "origin": (0, 0)}
+
+
+def nearest_span(page: pymupdf.Page, point: pymupdf.Point) -> dict:
+    """The text span closest to a point, to borrow its font, size and colour; a plain default when the
+    page has no text."""
+    best, best_d = None, float("inf")
+    for line in _all_lines(page):
+        for span in line["spans"]:
+            if not span["text"].strip():
+                continue
+            r = pymupdf.Rect(span["bbox"])
+            dx = max(r.x0 - point.x, 0, point.x - r.x1)
+            dy = max(r.y0 - point.y, 0, point.y - r.y1)
+            d = dx * dx + dy * dy * 4  # prefer text on the same line
+            if d < best_d:
+                best, best_d = span, d
+    return best or dict(DEFAULT_SPAN)
+
+
+def font_label(page: pymupdf.Page, span: dict) -> str:
+    choice = FontCache(page).choose(span, "Sample text 0123456789")
+    name = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", choice.display_name).replace("-", " ")
+    return " ".join(name.split())
+
+
+def add_text(doc: pymupdf.Document, page_no: int, top_left: pymupdf.Point, text: str, size: float,
+             bold: bool | None = None) -> EditResult:
+    """Write new text with its top-left corner at a point (MuPDF coordinates), in the font and colour
+    of the nearest text on the page. Lines are kept as typed (no wrapping)."""
+    reason = check_can_edit(doc)
+    if reason:
+        return EditResult("permission_denied", warnings=[reason])
+    lines = text.replace("\r\n", "\n").split("\n")
+    if not any(l.strip() for l in lines):
+        return EditResult("ok", "none")
+    page = doc[page_no]
+    like = nearest_span(page, top_left)
+    span = {**like, "size": float(size), "origin": (0, 0)}
+    if bold is not None and bold != bool(span["flags"] & 16):
+        # Ask for the other weight of the same family; the font matcher finds it if it can.
+        family = fonts.family_of(fonts.strip_subset(like["font"]))
+        twin = next((sp for l in _all_lines(page) for sp in l["spans"]
+                     if sp["text"].strip() and fonts.family_of(fonts.strip_subset(sp["font"])) == family
+                     and fonts.style_of(sp["font"], sp["flags"])[0] == bold), None)
+        if twin is not None:  # the same family in the other weight is already in this document
+            span["font"], span["flags"] = twin["font"], twin["flags"]
+        else:
+            span["flags"] = (span["flags"] | 16) if bold else (span["flags"] & ~16)
+            span["font"] = fonts.strip_subset(like["font"]).split("-")[0].split(",")[0] + ("-Bold" if bold else "")
+    cache = FontCache(page)
+    pitch = size * 1.2
+    baseline = top_left.y + size * 0.8
+    width = 0.0
+    all_runs: list[Run] = []
+    for i, line in enumerate(lines):
+        if line:
+            run = Run(line, span)
+            end = _write_runs(page, cache, [run], top_left.x, baseline + i * pitch)
+            width = max(width, end - top_left.x)
+            all_runs.append(run)
+    rect = pymupdf.Rect(top_left.x, top_left.y, top_left.x + width, top_left.y + pitch * len(lines))
+    warnings = []
+    if not page.rect.contains(rect):
+        warnings.append("Part of the text is off the edge of the page.")
+    return EditResult("ok", "add", _font_report(all_runs), warnings, rect)

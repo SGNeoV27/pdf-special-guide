@@ -176,3 +176,17 @@ export const imageAt = (docId: string, page: number, x: number, y: number) =>
   });
 export const moveImage = (docId: string, page: number, x: number, y: number, rect: number[]) =>
   request<EditState & { pdf_rect: number[] }>("images.move", { doc_id: docId, page, x, y, rect });
+export interface TextStyle {
+  font: string;
+  size: number;
+  color: string;
+  bold: boolean;
+}
+export const textStyleAt = (docId: string, page: number, x: number, y: number) =>
+  request<TextStyle>("text.style_at", { doc_id: docId, page, x, y });
+export const addText = (docId: string, page: number, x: number, y: number, text: string, size: number, bold: boolean) =>
+  request<EditResult & { pdf_rect?: number[] }>("text.add", { doc_id: docId, page, x, y, text, size, bold });
+export const textBlockAt = (docId: string, page: number, x: number, y: number) =>
+  request<{ found: boolean; pdf_rect?: number[]; text?: string }>("text.block_at", { doc_id: docId, page, x, y });
+export const moveText = (docId: string, page: number, x: number, y: number, dx: number, dy: number) =>
+  request<EditResult>("text.move", { doc_id: docId, page, x, y, dx, dy });

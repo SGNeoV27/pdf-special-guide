@@ -23,6 +23,7 @@ import {
 import { ask, message as showMessage, open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { LineEditor, LineTarget, useEditClicks } from "./LineEditor";
 import { PicturePlacer, PictureTool } from "./ImagePlacer";
+import { TextPlacer } from "./TextPlacer";
 
 type ViewMode = "continuous" | "single" | "two";
 type SidebarTab = "pages" | "bookmarks";
@@ -72,6 +73,7 @@ export function Viewer({ docId, password, active, revision, editBlocked, onEdite
   const [selected, setSelected] = useState<number[]>([]);
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
   const [placing, setPlacing] = useState<PictureTool | null>(null);
+  const [adding, setAdding] = useState(false);
   const [placeNote, setPlaceNote] = useState<string | null>(null);
 
   /** Choose a picture, then let the user put it on a page. */
@@ -86,11 +88,22 @@ export function Viewer({ docId, password, active, revision, editBlocked, onEdite
     setEditMode(false);
     setTarget(null);
     setPlaceNote(null);
+    setAdding(false);
     setPlacing({ mode: "insert", path, name: path.split(/[\\/]/).pop() ?? "Picture" });
+  }
+
+  function startAddText() {
+    if (editBlocked) return;
+    setEditMode(false);
+    setTarget(null);
+    setPlacing(null);
+    setPlaceNote(null);
+    setAdding(true);
   }
 
   function startMove() {
     if (editBlocked) return;
+    setAdding(false);
     setEditMode(false);
     setTarget(null);
     setPlaceNote(null);
@@ -414,6 +427,7 @@ export function Viewer({ docId, password, active, revision, editBlocked, onEdite
         case "edit-mode":
           if (!editBlocked) {
             setPlacing(null);
+            setAdding(false);
             setEditMode((m) => !m);
           }
           return;
@@ -421,6 +435,8 @@ export function Viewer({ docId, password, active, revision, editBlocked, onEdite
           return void startImage();
         case "move-image":
           return startMove();
+        case "add-text":
+          return startAddText();
       }
       if (!canChangePages) return;
       switch (cmd) {
@@ -482,6 +498,14 @@ export function Viewer({ docId, password, active, revision, editBlocked, onEdite
           ✎ Edit text
         </button>
         <button
+          className={adding ? "on" : ""}
+          onClick={() => (adding ? setAdding(false) : startAddText())}
+          disabled={!!editBlocked}
+          title={editBlocked ?? "Add new text anywhere on the page"}
+        >
+          T Add text
+        </button>
+        <button
           className={placing?.mode === "insert" ? "on" : ""}
           onClick={() => (placing?.mode === "insert" ? setPlacing(null) : void startImage())}
           disabled={!!editBlocked}
@@ -493,9 +517,9 @@ export function Viewer({ docId, password, active, revision, editBlocked, onEdite
           className={placing?.mode === "move" ? "on" : ""}
           onClick={() => (placing?.mode === "move" ? setPlacing(null) : startMove())}
           disabled={!!editBlocked}
-          title={editBlocked ?? "Move or resize a picture on the page"}
+          title={editBlocked ?? "Move a picture or some text, or resize a picture"}
         >
-          ⤡ Move image
+          ⤡ Move
         </button>
         <span className="sep" />
         <button onClick={() => goTo(page - 1)} disabled={page <= 1} title="Previous page">
@@ -660,6 +684,19 @@ export function Viewer({ docId, password, active, revision, editBlocked, onEdite
               {editNote ?? "Click a paragraph to change it. Ctrl+Enter puts the change on the page, Esc cancels."}
             </p>
           )}
+          {adding && (
+            <TextPlacer
+              docId={docId}
+              containerRef={containerRef}
+              parts={parts}
+              onDone={(state, note) => {
+                setAdding(false);
+                setPlaceNote(note);
+                onEdited(state);
+              }}
+              onCancel={() => setAdding(false)}
+            />
+          )}
           {placing && (
             <PicturePlacer
               docId={docId}
@@ -674,9 +711,9 @@ export function Viewer({ docId, password, active, revision, editBlocked, onEdite
               onCancel={() => setPlacing(null)}
             />
           )}
-          {!placing && !editMode && placeNote && <p className="edit-hint" onClick={() => setPlaceNote(null)}>{placeNote}</p>}
+          {!placing && !adding && !editMode && placeNote && <p className="edit-hint" onClick={() => setPlaceNote(null)}>{placeNote}</p>}
           <div
-            className={`viewer-scroll ${editMode ? "editing" : ""} ${placing ? "placing" : ""}`}
+            className={`viewer-scroll ${editMode ? "editing" : ""} ${placing || adding ? "placing" : ""}`}
             ref={containerRef}
             tabIndex={0}
           >

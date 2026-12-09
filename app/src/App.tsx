@@ -372,8 +372,9 @@ export default function App() {
         view("Find…", "find", "Ctrl+F"),
         "separator",
         view("Edit text", "edit-mode"),
+        view("Add text", "add-text"),
         view("Insert image or signature…", "insert-image"),
-        view("Move or resize image", "move-image"),
+        view("Move text or image", "move-image"),
       ],
     },
     {

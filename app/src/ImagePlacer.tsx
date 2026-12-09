@@ -1,7 +1,7 @@
 import { MutableRefObject, RefObject, useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import type { EventBus, PDFLinkService, PDFViewer } from "pdfjs-dist/web/pdf_viewer.mjs";
-import { EditState, imageAt, insertImage, moveImage, previewImage } from "./engine";
+import { EditState, imageAt, insertImage, moveImage, moveText, previewImage, textBlockAt } from "./engine";
 
 type Parts = MutableRefObject<{ viewer: PDFViewer; link: PDFLinkService; bus: EventBus } | null>;
 
@@ -99,7 +99,7 @@ export function PicturePlacer({
   const [clearWhite, setClearWhite] = useState(true);
   const [preview, setPreview] = useState<{ src: string; width: number; height: number } | null>(null);
   const [frame, setFrame] = useState<Frame | null>(null);
-  const [from, setFrom] = useState<{ x: number; y: number } | null>(null); // the picture being moved
+  const [from, setFrom] = useState<{ x: number; y: number; rect: number[]; text: boolean } | null>(null); // what is being moved
   const [band, setBand] = useState<Box | null>(null);
   const [live, setLive] = useState<Box | null>(null); // the frame while it is dragged
   const [note, setNote] = useState<string | null>(null);
@@ -151,6 +151,13 @@ export function PicturePlacer({
       if (tool.mode === "insert") {
         const state = await insertImage(docId, frame.page, frame.rect, tool.path, clearWhite, true);
         onDone(state, `Picture added to page ${frame.page + 1}. Use Undo (Ctrl+Z) to take it away again.`);
+      } else if (from?.text) {
+        const r = await moveText(docId, frame.page, from.x, from.y, frame.rect[0] - from.rect[0], frame.rect[1] - from.rect[1]);
+        if (r.status !== "ok") {
+          setNote(r.warnings?.join(" ") || "The text could not be moved.");
+          return;
+        }
+        onDone(r, ["Text moved. Use Undo (Ctrl+Z) to put it back.", ...(r.warnings ?? [])].join(" "));
       } else if (from) {
         const state = await moveImage(docId, frame.page, from.x, from.y, frame.rect);
         onDone(state, "Picture moved. Use Undo (Ctrl+Z) to put it back.");
@@ -199,11 +206,20 @@ export function PicturePlacer({
         try {
           const found = await imageAt(docId, index, x, y);
           if (!found.found || !found.pdf_rect) {
-            setNote(found.reason ?? "There is no picture there. Click on a picture.");
+            // Not a picture: perhaps a block of text.
+            const block = await textBlockAt(docId, index, x, y);
+            if (block.found && block.pdf_rect) {
+              setNote(null);
+              setFrom({ x, y, rect: block.pdf_rect, text: true });
+              setPreview(null);
+              setFrame({ page: index, rect: block.pdf_rect });
+              return;
+            }
+            setNote(found.reason ?? "There is no picture or text there. Click on a picture or some text.");
             return;
           }
           setNote(null);
-          setFrom({ x, y });
+          setFrom({ x, y, rect: found.pdf_rect, text: false });
           setPreview({ src: `data:image/png;base64,${found.png_base64}`, width: found.width ?? 1, height: found.height ?? 1 });
           setFrame({ page: index, rect: found.pdf_rect });
         } catch (err) {
@@ -317,11 +333,13 @@ export function PicturePlacer({
 
   const container = containerRef.current;
   const box = live ?? (frame && container ? toBox(parts, container, frame) : null);
-  const hint = frame
+  const hint = frame && from?.text
+    ? "Drag the box to move the text. Enter or Place puts it there."
+    : frame
     ? "Drag the picture to move it, or a corner to resize it (hold Shift to change its shape). Enter or Place puts it on the page."
     : tool.mode === "insert"
       ? `Drag a box on the page where "${tool.name}" should go, or click to place it. Esc cancels.`
-      : "Click a picture on the page to move or resize it. Esc cancels.";
+      : "Click a picture or some text to move it. Esc cancels.";
 
   return (
     <>
@@ -346,17 +364,18 @@ export function PicturePlacer({
         createPortal(
           <>
             {band && <div className="image-band" style={band} />}
-            {box && preview && (
+            {box && (preview || from?.text) && (
               <div
-                className="picture-frame"
+                className={`picture-frame ${from?.text ? "text-frame" : ""}`}
                 style={box}
                 onMouseDown={(e) => startDrag(e, "move")}
-                title="Drag to move. Drag a corner to resize."
+                title={from?.text ? "Drag to move the text." : "Drag to move. Drag a corner to resize."}
               >
-                <img src={preview.src} alt="" draggable={false} />
-                {(["nw", "ne", "sw", "se"] as const).map((h) => (
-                  <span key={h} className={`picture-handle ${h}`} onMouseDown={(e) => startDrag(e, h)} />
-                ))}
+                {preview && <img src={preview.src} alt="" draggable={false} />}
+                {!from?.text &&
+                  (["nw", "ne", "sw", "se"] as const).map((h) => (
+                    <span key={h} className={`picture-handle ${h}`} onMouseDown={(e) => startDrag(e, h)} />
+                  ))}
               </div>
             )}
           </>,

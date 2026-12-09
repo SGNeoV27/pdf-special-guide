@@ -689,6 +689,68 @@ def images_move(params: dict) -> dict:
     return _change(doc_id, action)
 
 
+def text_style_at(params: dict) -> dict:
+    """The font, size and colour new text at a point (viewer PDF points) would get."""
+    doc = get_document(params.get("doc_id"))
+    page = _page(doc, params)
+    point = pymupdf.Point(float(params.get("x", 0)), float(params.get("y", 0))) * page.transformation_matrix
+    span = editing.nearest_span(page, point)
+    return {"font": editing.font_label(page, span), "size": round(span["size"], 1),
+            "color": "#%06x" % span["color"], "bold": bool(span["flags"] & 16)}
+
+
+def text_add(params: dict) -> dict:
+    """Add text with its top-left corner at (x, y) in viewer PDF points."""
+    doc_id = params.get("doc_id")
+    doc = get_document(doc_id)
+    page = _page(doc, params)
+    text = params.get("text")
+    if not isinstance(text, str):
+        raise EngineError("bad_request", "No text was given.")
+    try:
+        size = float(params.get("size", 11))
+    except (TypeError, ValueError):
+        size = 11.0
+    if not 3 <= size <= 200:
+        raise EngineError("bad_request", "Choose a text size between 3 and 200.")
+    bold = params.get("bold")
+    point = pymupdf.Point(float(params.get("x", 0)), float(params.get("y", 0))) * page.transformation_matrix
+    before = doc.tobytes()
+    result = _run_edit(doc_id, before, lambda: editing.add_text(doc, page.number, point, text, size,
+                                                                 bold if isinstance(bold, bool) else None))
+    out = _finish_edit(doc_id, before, result)
+    if result.applied and result.region is not None:
+        out["pdf_rect"] = _viewer_rect(page, result.region)
+    return out
+
+
+def text_block_at(params: dict) -> dict:
+    """The block of text under a point (viewer PDF points), so it can be moved."""
+    doc = get_document(params.get("doc_id"))
+    page = _page(doc, params)
+    point = pymupdf.Point(float(params.get("x", 0)), float(params.get("y", 0))) * page.transformation_matrix
+    block = editing.block_at(page, point)
+    if block is None:
+        return {"found": False}
+    text = "\n".join(editing._line_text(l) for l in block["lines"])
+    return {"found": True, "pdf_rect": _viewer_rect(page, block["bbox"]), "text": text}
+
+
+def text_move(params: dict) -> dict:
+    """Move the block of text under (x, y) by (dx, dy), all in viewer PDF points (y goes up)."""
+    doc_id = params.get("doc_id")
+    doc = get_document(doc_id)
+    page = _page(doc, params)
+    m = page.transformation_matrix
+    point = pymupdf.Point(float(params.get("x", 0)), float(params.get("y", 0))) * m
+    moved = pymupdf.Point(float(params.get("x", 0)) + float(params.get("dx", 0)),
+                          float(params.get("y", 0)) + float(params.get("dy", 0))) * m
+    delta = moved - point
+    before = doc.tobytes()
+    result = _run_edit(doc_id, before, lambda: editing.move_block_at(doc, page.number, point, delta.x, delta.y))
+    return _finish_edit(doc_id, before, result)
+
+
 def pages_extract(params: dict) -> dict:
     """Save the chosen pages as a new PDF. The open document is not changed."""
     doc = get_document(params.get("doc_id"))
@@ -777,6 +839,10 @@ METHODS = {
     "images.preview": images_preview,
     "images.at": images_at,
     "images.move": images_move,
+    "text.style_at": text_style_at,
+    "text.add": text_add,
+    "text.block_at": text_block_at,
+    "text.move": text_move,
     "settings.get": settings_get,
     "settings.set": settings_set,
     "recent.list": recent_list,
